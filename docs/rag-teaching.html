@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RAG Teaching App — Architecture &amp; Flows</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel2: #172033;
+      --ink: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent2: #a78bfa;
+      --core: #34d399;
+      --shell: #fbbf24;
+      --border: #334155;
+      --code: #0b1220;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+    }
+    header {
+      padding: 2.5rem 1.5rem 1.5rem;
+      background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+      border-bottom: 1px solid var(--border);
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 1.25rem; }
+    h1 { margin: 0 0 .4rem; font-size: 2rem; }
+    h2 {
+      margin-top: 2.5rem;
+      font-size: 1.4rem;
+      border-left: 4px solid var(--accent);
+      padding-left: .6rem;
+    }
+    h3 { margin-top: 1.75rem; font-size: 1.1rem; color: var(--accent2); }
+    .subtitle { color: var(--muted); font-size: 1.05rem; margin: 0; }
+    p { margin: .7rem 0; }
+    a { color: var(--accent); }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem 1.4rem;
+      margin: 1.25rem 0;
+    }
+    .diagram {
+      background: #f8fafc;
+      border-radius: 12px;
+      padding: 1rem;
+      margin: 1rem 0;
+      overflow-x: auto;
+    }
+    code {
+      background: var(--code);
+      padding: .12rem .4rem;
+      border-radius: 5px;
+      font-family: "SF Mono", "JetBrains Mono", Consolas, monospace;
+      font-size: .88em;
+      color: #7dd3fc;
+    }
+    pre {
+      background: var(--code);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+      overflow-x: auto;
+      font-size: .85rem;
+    }
+    pre code { background: none; padding: 0; color: var(--ink); }
+    /* Mermaid renders an SVG inside a <pre class="mermaid">; the global dark
+       `pre` background above would otherwise show through the transparent SVG. */
+    pre.mermaid, .mermaid {
+      background: #ffffff;
+      border: none;
+      padding: .75rem;
+      text-align: center;
+      line-height: normal;
+    }
+    .mermaid svg { background: #ffffff; max-width: 100%; height: auto; }
+    table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .92rem; }
+    th, td { border: 1px solid var(--border); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+    th { background: var(--panel2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,.02); }
+    .legend { display: flex; gap: 1.2rem; flex-wrap: wrap; margin: .5rem 0 0; font-size: .9rem; }
+    .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: .35rem; vertical-align: middle; }
+    .pill { display: inline-block; background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: .1rem .6rem; font-size: .8rem; color: var(--muted); margin: .1rem .2rem .1rem 0; }
+    .note { border-left: 3px solid var(--accent2); background: var(--panel2); padding: .6rem .9rem; border-radius: 6px; margin: 1rem 0; color: var(--muted); }
+    footer { color: var(--muted); font-size: .85rem; padding: 2rem 0 3rem; text-align: center; }
+    .kbd { font-family: monospace; background:#0b1220; border:1px solid var(--border); border-bottom-width:2px; border-radius:5px; padding:.05rem .4rem; color:#7dd3fc; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: "base",
+      themeVariables: {
+        fontFamily: "Segoe UI, Roboto, Helvetica, Arial, sans-serif",
+        fontSize: "15px",
+        background: "#ffffff",
+        primaryColor: "#eef2ff",
+        primaryBorderColor: "#6366f1",
+        primaryTextColor: "#111827",
+        secondaryColor: "#e0f2fe",
+        tertiaryColor: "#ffffff",
+        lineColor: "#475569",
+        textColor: "#111827",
+        titleColor: "#111827",
+        clusterBkg: "#f1f5f9",
+        clusterBorder: "#94a3b8",
+        /* sequence-diagram specific — force dark text on light fills */
+        actorBkg: "#eef2ff",
+        actorBorder: "#6366f1",
+        actorTextColor: "#111827",
+        actorLineColor: "#94a3b8",
+        signalColor: "#334155",
+        signalTextColor: "#111827",
+        messageTextColor: "#111827",
+        labelBoxBkgColor: "#e0f2fe",
+        labelBoxBorderColor: "#38bdf8",
+        labelTextColor: "#111827",
+        loopTextColor: "#111827",
+        noteBkgColor: "#fef9c3",
+        noteBorderColor: "#eab308",
+        noteTextColor: "#111827",
+        activationBkgColor: "#e2e8f0",
+        activationBorderColor: "#94a3b8",
+        sequenceNumberColor: "#ffffff"
+      },
+      flowchart: { curve: "basis", htmlLabels: true },
+      sequence: { showSequenceNumbers: true, actorMargin: 55 }
+    });
+  </script>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>RAG Teaching App — Architecture &amp; Flows</h1>
+    <p class="subtitle">A tiny, offline, deterministic Retrieval-Augmented Generation pipeline that plugs into the Pi coding agent.</p>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section>
+    <h2>1. What is RAG, in one breath?</h2>
+    <div class="card">
+      <p>
+        A language model only knows what was in its training data. <strong>Retrieval-Augmented Generation (RAG)</strong>
+        fixes that by <em>retrieving</em> the most relevant snippets from <em>your</em> documents at question time and
+        <em>injecting</em> them into the model's context before it answers.
+      </p>
+      <p>The pipeline has two phases:</p>
+      <p>
+        <span class="pill">Indexing (offline, once)</span>
+        load documents &rarr; split into chunks &rarr; turn each chunk into an embedding vector &rarr; store the vectors.
+      </p>
+      <p>
+        <span class="pill">Retrieval (per query)</span>
+        embed the query &rarr; find the nearest chunks by cosine similarity &rarr; hand them to the model as extra context.
+      </p>
+      <p class="note">
+        In this teaching app the default embedder is <strong>deterministic and offline</strong> (a hash-based bag-of-words
+        vector), so every run is reproducible with zero network calls. A real neural embedder (OpenAI
+        <code>text-embedding-3-small</code>) is available as an opt-in swap.
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Component / Architecture diagram</h2>
+    <p>
+      The app follows a <strong>core-and-shell</strong> split. The <span style="color:var(--core)"><strong>core</strong></span>
+      is pure, deterministic, and unit-testable in isolation; the <span style="color:var(--shell)"><strong>shell</strong></span>
+      talks to the outside world (files, the Pi host, the OpenAI API, child processes).
+    </p>
+    <div class="legend">
+      <span><span class="swatch" style="background:#34d399"></span>Core (pure pipeline)</span>
+      <span><span class="swatch" style="background:#fbbf24"></span>Shell (entry points &amp; adapters)</span>
+      <span><span class="swatch" style="background:#60a5fa"></span>External systems</span>
+      <span><span class="swatch" style="background:#c4b5fd"></span>Seams / interfaces</span>
+    </div>
+    <div class="diagram">
+      <pre class="mermaid">
+flowchart TB
+  corpus[("Corpus<br/>.md / .txt files")]:::ext
+
+  subgraph CORE["Core — pure, deterministic, offline"]
+    direction TB
+    config["COMP-CONFIG<br/>config.ts<br/>defaults + validation"]:::core
+    loader["COMP-LOADER<br/>loader.ts<br/>read docs, stable ids"]:::core
+    chunker["COMP-CHUNKER<br/>chunker.ts<br/>fixed-size + overlap"]:::core
+    embedder["COMP-EMBEDDER<br/>embedder.ts<br/>deterministic default"]:::core
+    cache["COMP-CACHE<br/>embeddingCache.ts<br/>content-keyed vectors"]:::core
+    store["COMP-STORE<br/>vectorStore.ts<br/>cosine ranking"]:::core
+    pipeline["COMP-PIPELINE<br/>pipeline.ts<br/>orchestrates buildIndex + retrieve"]:::core
+    format["COMP-FORMAT<br/>format.ts<br/>render context message"]:::core
+  end
+
+  subgraph SHELL["Shell — talks to the outside world"]
+    direction TB
+    extension["COMP-EXTENSION<br/>extension.ts<br/>Pi adapter"]:::shell
+    cli["COMP-CLI<br/>cli.ts<br/>index / query"]:::shell
+    ask["COMP-ASK<br/>ask.ts<br/>end-to-end ask"]:::shell
+    loadenv["COMP-LOADENV<br/>loadEnv.ts<br/>.env loader"]:::shell
+    openai["COMP-OPENAI<br/>openaiEmbedder.ts<br/>opt-in neural"]:::shell
+  end
+
+  pihost{{"Pi host<br/>IFACE-PIHOST"}}:::ext
+  openaiapi{{"OpenAI<br/>embeddings API"}}:::ext
+
+  corpus --> loader
+  config -.-> pipeline
+  loader --> pipeline
+  chunker --> pipeline
+  pipeline --> embedder
+  pipeline --> cache
+  pipeline --> store
+  store --> pipeline
+
+  extension --> pipeline
+  cli --> pipeline
+  ask --> pipeline
+  extension --> format
+  ask --> format
+  extension <--> pihost
+  ask -->|spawn print mode| pihost
+  loadenv -.-> openai
+  openai --> openaiapi
+  openai -. implements .-> embedder
+
+  classDef core fill:#d1fae5,stroke:#059669,color:#064e3b;
+  classDef shell fill:#fef3c7,stroke:#d97706,color:#78350f;
+  classDef ext fill:#dbeafe,stroke:#2563eb,color:#1e3a8a;
+      </pre>
+    </div>
+    <p>
+      Every arrow into the core goes through a small <strong>seam</strong> (a TypeScript interface), which is what makes
+      each stage swappable and testable:
+    </p>
+    <div class="legend">
+      <span class="pill">IFACE-CONFIG</span>
+      <span class="pill">IFACE-EMBEDDER</span>
+      <span class="pill">IFACE-EMBCACHE</span>
+      <span class="pill">IFACE-VECTORSTORE</span>
+      <span class="pill">IFACE-PIPELINE</span>
+      <span class="pill">IFACE-PIHOST</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. Sequence — building the index (offline, once)</h2>
+    <p>
+      This runs when you execute <code>npm run index</code>, or automatically the first time a Pi session starts.
+      The embedding cache means a rebuild re-embeds <em>only</em> new or changed chunks.
+    </p>
+    <div class="diagram">
+      <pre class="mermaid">
+sequenceDiagram
+  autonumber
+  actor User
+  participant CLI as COMP-CLI<br/>(cli.ts)
+  participant Pipe as COMP-PIPELINE<br/>(pipeline.ts)
+  participant Loader as COMP-LOADER
+  participant Chunker as COMP-CHUNKER
+  participant Cache as COMP-CACHE
+  participant Embedder as COMP-EMBEDDER
+  participant Store as COMP-STORE
+
+  User->>CLI: npm run index
+  CLI->>Pipe: buildIndex(config, registry)
+  Pipe->>Pipe: validate config (overlap &lt; size)
+  Pipe->>Loader: loadCorpus(corpusPath)
+  alt directory missing
+    Loader-->>Pipe: error + empty index
+  else documents found
+    Loader-->>Pipe: documents[] with stable ids
+    loop each document
+      Pipe->>Chunker: chunkText(id, text, size, overlap)
+      Chunker-->>Pipe: chunks[] (text, docId, start)
+    end
+    loop each chunk
+      Pipe->>Cache: contentKey(text, embedderName, dims)
+      alt cache hit
+        Cache-->>Pipe: reuse stored vector
+      else cache miss
+        Pipe->>Embedder: embed(chunk.text)
+        Embedder-->>Pipe: unit-length vector
+        Pipe->>Cache: store vector under key
+      end
+      Pipe->>Store: add(chunk + vector)
+    end
+    Pipe->>Cache: persist new vectors to disk
+  end
+  Pipe-->>CLI: stats { documents, chunks }
+  CLI-->>User: "N documents, M chunks indexed"
+      </pre>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. Sequence — answering a query (per turn)</h2>
+    <p>
+      This is the heart of RAG: the query becomes a vector, the store ranks chunks by cosine similarity, and the
+      top matches are formatted and injected into the Pi model's context <em>before</em> it generates.
+    </p>
+    <div class="diagram">
+      <pre class="mermaid">
+sequenceDiagram
+  autonumber
+  actor User
+  participant Pi as Pi host<br/>(IFACE-PIHOST)
+  participant Ext as COMP-EXTENSION<br/>(extension.ts)
+  participant Pipe as COMP-PIPELINE
+  participant Embedder as COMP-EMBEDDER
+  participant Store as COMP-STORE
+  participant Fmt as COMP-FORMAT
+
+  Note over Ext: index already built once on session_start
+  User->>Pi: submit prompt
+  Pi->>Ext: before_agent_start(prompt)
+  Ext->>Pipe: retrieve(store, config, embedder, prompt)
+  Pipe->>Embedder: embed(prompt)
+  Embedder-->>Pipe: query vector
+  alt zero-magnitude query (punctuation / non-ASCII)
+    Pipe->>Store: search(zeroVector)
+    Store-->>Pipe: [] (guarded, no arbitrary hits)
+  else normal query
+    Pipe->>Store: search(queryVector, topK, minScore)
+    Store->>Store: cosine-score every chunk
+    Store->>Store: drop scores &lt; minScore
+    Store->>Store: sort desc, tie-break by id, take top-k
+    Store-->>Pipe: hits[] (docId, score, text)
+  end
+  alt hits exist
+    Pipe-->>Ext: hits[]
+    Ext->>Fmt: format(hits)
+    Fmt-->>Ext: "source=… score=… text=…"
+    Ext-->>Pi: inject 1 context message
+    Pi->>Pi: generate answer using prompt + context
+    Pi-->>User: grounded answer
+  else no hits
+    Pipe-->>Ext: []
+    Ext-->>Pi: inject nothing
+    Pi-->>User: normal answer (turn proceeds unchanged)
+  end
+      </pre>
+    </div>
+    <div class="note">
+      The <strong>zero-magnitude guard</strong> (branch on the left) is a real edge case this app handles: a query with no
+      tokenizable terms embeds to the zero vector, which would otherwise score 0 against every chunk and return arbitrary
+      results. The store returns <code>[]</code> instead. See <code>FR-RETR-ZEROVECTOR</code> / <code>AT-RETR-ZEROVECTOR</code>.
+    </div>
+  </section>
+
+  <section>
+    <h2>5. Component &rarr; source file &rarr; responsibility</h2>
+    <table>
+      <thead><tr><th>Component</th><th>File</th><th>Responsibility</th><th>Core / Shell</th></tr></thead>
+      <tbody>
+        <tr><td>COMP-CONFIG</td><td><code>src/config.ts</code></td><td>Defaults, config shape, validation</td><td>Core</td></tr>
+        <tr><td>COMP-LOADER</td><td><code>src/loader.ts</code></td><td>Read <code>.md</code>/<code>.txt</code>, assign stable ids, skip unsupported</td><td>Core</td></tr>
+        <tr><td>COMP-CHUNKER</td><td><code>src/chunker.ts</code></td><td>Fixed-size character chunks with overlap + offsets</td><td>Core</td></tr>
+        <tr><td>COMP-EMBEDDER</td><td><code>src/embedder.ts</code></td><td>Embedder contract + deterministic default, unit-normalized</td><td>Core</td></tr>
+        <tr><td>COMP-CACHE</td><td><code>src/embeddingCache.ts</code></td><td>Content-keyed vector cache to avoid re-embedding</td><td>Core</td></tr>
+        <tr><td>COMP-STORE</td><td><code>src/vectorStore.ts</code></td><td>Hold chunks+vectors, cosine ranking, top-k, guards</td><td>Core</td></tr>
+        <tr><td>COMP-PIPELINE</td><td><code>src/pipeline.ts</code></td><td>Orchestrate <code>buildIndex</code> and <code>retrieve</code></td><td>Core</td></tr>
+        <tr><td>COMP-FORMAT</td><td><code>src/format.ts</code></td><td>Render injected context message + stats output</td><td>Core</td></tr>
+        <tr><td>COMP-EXTENSION</td><td><code>src/extension.ts</code></td><td>Pi adapter: build once, inject on each turn</td><td>Shell</td></tr>
+        <tr><td>COMP-CLI</td><td><code>src/cli.ts</code></td><td>Command line for indexing + query inspection</td><td>Shell</td></tr>
+        <tr><td>COMP-ASK</td><td><code>src/ask.ts</code></td><td>End-to-end: retrieve then spawn Pi print mode</td><td>Shell</td></tr>
+        <tr><td>COMP-OPENAI</td><td><code>src/openaiEmbedder.ts</code></td><td>Opt-in neural embedder (batched, normalized)</td><td>Shell</td></tr>
+        <tr><td>COMP-LOADENV</td><td><code>src/loadEnv.ts</code></td><td>Load env values from local + home <code>.env</code></td><td>Shell</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>6. Try it yourself</h2>
+    <div class="card">
+      <pre><code># 1. Build the index over the sample corpus
+npm run index
+
+# 2. Inspect what retrieval returns for a query (no model call)
+npm run query -- "what is cosine similarity?"
+
+# 3. Full RAG: retrieve context and ask Pi to answer
+npm run ask -- "who won the Nottingham test?"
+
+# 4. Run the acceptance tests (deterministic, offline)
+npm test</code></pre>
+      <p class="note">
+        Each test in <code>test/acceptance.test.ts</code> is named after an acceptance criterion (e.g.
+        <code>AT-RETR-RANKED</code>) and, in a leading comment, cites the requirement and component it verifies —
+        so you can trace any behavior from spec &rarr; design &rarr; test &rarr; code.
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  RAG Teaching App &middot; diagrams rendered client-side with
+  <a href="https://mermaid.js.org/">Mermaid.js</a> &middot; open this file in any modern browser.
+</footer>
+
+</body>
+</html>

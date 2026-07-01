@@ -1,0 +1,31 @@
+{
+  "name": "pi-rag-teaching",
+  "version": "1.0.0",
+  "description": "A small teaching app for Retrieval-Augmented Generation, packaged as a Pi coding-agent extension.",
+  "type": "module",
+  "main": "src/extension.ts",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage && node scripts/print-coverage.mjs",
+    "index": "tsx src/cli.ts index",
+    "query": "tsx src/cli.ts query",
+    "ask": "tsx src/ask.ts"
+  },
+  "keywords": [
+    "rag",
+    "pi",
+    "pi-package",
+    "teaching",
+    "embeddings",
+    "retrieval"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "@vitest/coverage-v8": "^2.1.9",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

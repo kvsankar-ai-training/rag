@@ -1,0 +1,10 @@
+{
+  "corpusPath": "./news-corpus",
+  "chunkSize": 500,
+  "chunkOverlap": 100,
+  "topK": 3,
+  "minScore": 0.0,
+  "embedderName": "openai-3-small",
+  "embeddingCachePath": "./.rag-cache/embeddings.json"
+}
+

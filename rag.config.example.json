@@ -1,0 +1,8 @@
+{
+  "corpusPath": "./corpus",
+  "chunkSize": 500,
+  "chunkOverlap": 100,
+  "topK": 3,
+  "minScore": 0.0,
+  "embedderName": "deterministic"
+}
