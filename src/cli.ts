@@ -4,6 +4,7 @@
  *
  *   npm run index            -> build the index and print statistics
  *   npm run query -- "text"  -> retrieve and print chunks for a query
+ *   convert-pdf --out <dir> <file.pdf...> -> convert PDFs to Markdown
  */
 import { resolveConfig } from "./config.js";
 import { shellRegistry } from "./registry.js";
@@ -11,6 +12,21 @@ import { formatRetrieval, formatStats } from "./format.js";
 import { buildIndex, retrieve } from "./pipeline.js";
 import { loadConfigFromFile } from "./loadConfig.js";
 import { loadDotenv } from "./loadEnv.js";
+import { convertPdfs } from "./pdfConvert.js";
+
+/** Split a `convert-pdf` argument list into an optional --out dir and inputs. */
+function parseConvertArgs(args: string[]): { outDir?: string; inputs: string[] } {
+  const inputs: string[] = [];
+  let outDir: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--out") {
+      outDir = args[++i];
+    } else {
+      inputs.push(args[i]);
+    }
+  }
+  return { outDir, inputs };
+}
 
 async function main(): Promise<void> {
   loadDotenv();
@@ -40,6 +56,25 @@ async function main(): Promise<void> {
     const embedder = registry.get(config.embedderName);
     const hits = await retrieve(result.store, config, embedder, query);
     console.log(formatRetrieval(query, hits));
+    return;
+  }
+
+  if (command === "convert-pdf") {
+    const { outDir, inputs } = parseConvertArgs(rest);
+    if (inputs.length === 0) {
+      console.error("usage: convert-pdf [--out <dir>] <file.pdf> [more.pdf ...]");
+      process.exitCode = 1;
+      return;
+    }
+    const target = outDir ?? config.corpusPath;
+    const results = await convertPdfs(inputs, target);
+    for (const result of results) {
+      if (result.markdownPath) {
+        console.log(`converted ${result.input} -> ${result.markdownPath}`);
+      } else {
+        console.log(`skipped ${result.input}: ${result.reason}`);
+      }
+    }
     return;
   }
 

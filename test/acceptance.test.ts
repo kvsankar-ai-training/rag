@@ -298,9 +298,12 @@ describe("Configuration and non-functional requirements", () => {
   it("AT-PORT-OFFLINE: uses no network and no third-party runtime imports (NFR-PORT-OFFLINE, COMP-ASK)", async () => {
     const files = await readSrcFiles();
     const network = /\b(node:)?(https?|net|dns|tls|dgram)\b|fetch\s*\(/;
-    // NFR-PORT-OFFLINE governs the DEFAULT pipeline. The OpenAI embedder is an opt-in,
-    // non-default provider (G-OPENAI) and is excluded from the offline guarantee.
-    const optInProviders = new Set(["openaiEmbedder.ts"]);
+    // NFR-PORT-OFFLINE governs the DEFAULT pipeline. Opt-in / shell modules that
+    // wrap a third-party library are excluded from the static import purity scan:
+    // the OpenAI embedder (G-OPENAI, non-default provider) and the PDF converter
+    // (COMP-PDF, which uses the pure-JS offline `unpdf` library and is guarded at
+    // runtime by AT-PDF-OFFLINE).
+    const optInProviders = new Set(["openaiEmbedder.ts", "pdfConvert.ts"]);
     for (const file of files) {
       if (optInProviders.has(file.name)) continue;
       const imports = [...file.text.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
