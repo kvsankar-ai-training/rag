@@ -154,7 +154,8 @@
       <p>
         A language model only knows what was in its training data. <strong>Retrieval-Augmented Generation (RAG)</strong>
         fixes that by <em>retrieving</em> the most relevant snippets from <em>your</em> documents at question time and
-        <em>injecting</em> them into the model's context before it answers.
+        handing them to the model as grounding context — here, via a <code>rag_search</code> tool the agent calls when
+        it needs them.
       </p>
       <p>The pipeline has two phases:</p>
       <p>
@@ -305,10 +306,12 @@ sequenceDiagram
   </section>
 
   <section>
-    <h2>4. Sequence — answering a query (per turn)</h2>
+    <h2>4. Sequence — the agent invokes the <code>rag_search</code> tool</h2>
     <p>
-      This is the heart of RAG: the query becomes a vector, the store ranks chunks by cosine similarity, and the
-      top matches are formatted and injected into the Pi model's context <em>before</em> it generates.
+      This is the heart of RAG: instead of injecting context on every turn, the extension registers a
+      <code>rag_search</code> tool. The agent decides when it needs the corpus and calls the tool; the query becomes a
+      vector, the store ranks chunks by cosine similarity, and the top matches are returned to the agent as structured
+      hits (source, score, text) to ground its answer.
     </p>
     <div class="diagram">
       <pre class="mermaid">
@@ -319,14 +322,16 @@ sequenceDiagram
   participant Ext as COMP-EXTENSION<br/>(extension.ts)
   participant Pipe as COMP-PIPELINE
   participant Embedder as COMP-EMBEDDER
-  participant Store as COMP-STORE
+  participant Store as COMP-STORE<br/>(memory / pgvector)
   participant Fmt as COMP-FORMAT
 
-  Note over Ext: index already built once on session_start
+  Note over Ext: index built once on session_start;<br/>rag_search tool registered
   User->>Pi: submit prompt
-  Pi->>Ext: before_agent_start(prompt)
-  Ext->>Pipe: retrieve(store, config, embedder, prompt)
-  Pipe->>Embedder: embed(prompt)
+  Pi->>Pi: model decides it needs the corpus
+  Pi->>Ext: rag_search(query, topK?)
+  Ext->>Ext: validate params (non-empty query, positive topK)
+  Ext->>Pipe: retrieve(store, config, embedder, query)
+  Pipe->>Embedder: embed(query)
   Embedder-->>Pipe: query vector
   alt zero-magnitude query (punctuation / non-ASCII)
     Pipe->>Store: search(zeroVector)
@@ -338,18 +343,12 @@ sequenceDiagram
     Store->>Store: sort desc, tie-break by id, take top-k
     Store-->>Pipe: hits[] (docId, score, text)
   end
-  alt hits exist
-    Pipe-->>Ext: hits[]
-    Ext->>Fmt: format(hits)
-    Fmt-->>Ext: "source=… score=… text=…"
-    Ext-->>Pi: inject 1 context message
-    Pi->>Pi: generate answer using prompt + context
-    Pi-->>User: grounded answer
-  else no hits
-    Pipe-->>Ext: []
-    Ext-->>Pi: inject nothing
-    Pi-->>User: normal answer (turn proceeds unchanged)
-  end
+  Pipe-->>Ext: hits[]
+  Ext->>Fmt: format(hits)
+  Fmt-->>Ext: structured hit block (source, score, text)
+  Ext-->>Pi: tool result (hits or "no matches")
+  Pi->>Pi: generate answer grounded in the returned hits
+  Pi-->>User: grounded answer
       </pre>
     </div>
     <div class="note">
@@ -369,11 +368,13 @@ sequenceDiagram
         <tr><td>COMP-CHUNKER</td><td><code>src/chunker.ts</code></td><td>Fixed-size character chunks with overlap + offsets</td><td>Core</td></tr>
         <tr><td>COMP-EMBEDDER</td><td><code>src/embedder.ts</code></td><td>Embedder contract + deterministic default, unit-normalized</td><td>Core</td></tr>
         <tr><td>COMP-CACHE</td><td><code>src/embeddingCache.ts</code></td><td>Content-keyed vector cache to avoid re-embedding</td><td>Core</td></tr>
-        <tr><td>COMP-STORE</td><td><code>src/vectorStore.ts</code></td><td>Hold chunks+vectors, cosine ranking, top-k, guards</td><td>Core</td></tr>
+        <tr><td>COMP-STORE</td><td><code>src/vectorStore.ts</code></td><td>In-memory chunks+vectors, cosine ranking, top-k, guards</td><td>Core</td></tr>
+        <tr><td>COMP-PGVECTORSTORE</td><td><code>src/pgVectorStore.ts</code></td><td>Optional persistent PostgreSQL + pgvector store (parity with in-memory)</td><td>Shell</td></tr>
         <tr><td>COMP-PIPELINE</td><td><code>src/pipeline.ts</code></td><td>Orchestrate <code>buildIndex</code> and <code>retrieve</code></td><td>Core</td></tr>
-        <tr><td>COMP-FORMAT</td><td><code>src/format.ts</code></td><td>Render injected context message + stats output</td><td>Core</td></tr>
-        <tr><td>COMP-EXTENSION</td><td><code>src/extension.ts</code></td><td>Pi adapter: build once, inject on each turn</td><td>Shell</td></tr>
-        <tr><td>COMP-CLI</td><td><code>src/cli.ts</code></td><td>Command line for indexing + query inspection</td><td>Shell</td></tr>
+        <tr><td>COMP-FORMAT</td><td><code>src/format.ts</code></td><td>Render retrieved hit block + stats output</td><td>Core</td></tr>
+        <tr><td>COMP-EXTENSION</td><td><code>src/extension.ts</code></td><td>Pi adapter: build once, register the <code>rag_search</code> tool</td><td>Shell</td></tr>
+        <tr><td>COMP-PDF</td><td><code>src/pdfConvert.ts</code></td><td>Offline PDF&rarr;Markdown conversion for the corpus</td><td>Shell</td></tr>
+        <tr><td>COMP-CLI</td><td><code>src/cli.ts</code></td><td>Command line for indexing, query inspection, PDF conversion</td><td>Shell</td></tr>
         <tr><td>COMP-ASK</td><td><code>src/ask.ts</code></td><td>End-to-end: retrieve then spawn Pi print mode</td><td>Shell</td></tr>
         <tr><td>COMP-OPENAI</td><td><code>src/openaiEmbedder.ts</code></td><td>Opt-in neural embedder (batched, normalized)</td><td>Shell</td></tr>
         <tr><td>COMP-LOADENV</td><td><code>src/loadEnv.ts</code></td><td>Load env values from local + home <code>.env</code></td><td>Shell</td></tr>
@@ -384,17 +385,24 @@ sequenceDiagram
   <section>
     <h2>6. Try it yourself</h2>
     <div class="card">
-      <pre><code># 1. Build the index over the sample corpus
+      <pre><code># 1. (optional) Convert PDFs into the corpus as Markdown, offline
+npm run convert-pdf -- --out corpus whitepaper.pdf
+
+# 2. Build the index over the sample corpus
 npm run index
 
-# 2. Inspect what retrieval returns for a query (no model call)
+# 3. Inspect what retrieval returns for a query (no model call)
 npm run query -- "what is cosine similarity?"
 
-# 3. Full RAG: retrieve context and ask Pi to answer
+# 4. Full RAG: retrieve context and ask Pi to answer
 npm run ask -- "who won the Nottingham test?"
 
-# 4. Run the acceptance tests (deterministic, offline)
-npm test</code></pre>
+# 5. Run the acceptance tests (deterministic, offline)
+npm test
+
+# 6. (optional) Persist vectors in pgvector instead of in memory
+docker compose up -d      # pgvector on localhost:5433
+# then set vectorStoreBackend="pgvector" in rag.config.json and re-run npm run index</code></pre>
       <p class="note">
         Each test in <code>test/acceptance.test.ts</code> is named after an acceptance criterion (e.g.
         <code>AT-RETR-RANKED</code>) and, in a leading comment, cites the requirement and component it verifies —

@@ -10,6 +10,7 @@
     "test:cov": "vitest run --coverage && node scripts/print-coverage.mjs",
     "index": "tsx src/cli.ts index",
     "query": "tsx src/cli.ts query",
+    "convert-pdf": "tsx src/cli.ts convert-pdf",
     "ask": "tsx src/ask.ts"
   },
   "keywords": [

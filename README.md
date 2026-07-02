@@ -3,9 +3,12 @@
 A small, runnable teaching app that demonstrates **Retrieval-Augmented
 Generation (RAG)** end to end, packaged as a TypeScript **extension** for the
 [Pi coding agent](https://pi.dev). Documents are chunked, embedded, and stored
-in an in-memory vector store. On each Pi turn the extension embeds your prompt,
-retrieves the closest chunks, and injects them into the model's context via the
-`before_agent_start` event.
+in a vector store (in-memory by default, or an optional persistent pgvector
+backend). On session start the extension builds the index and registers a
+`rag_search` **tool** that the agent invokes on demand: the agent decides when
+to search, the extension embeds the query, retrieves the closest chunks, and
+returns them as structured hits (source, score, text) for the agent to ground
+its answer.
 
 It is built spec-first using the **agent-steered SDLC** workflow:
 `srs-rag.md` (the spec) → `tools/spec_check.py` (mechanical review) →
@@ -14,19 +17,20 @@ It is built spec-first using the **agent-steered SDLC** workflow:
 ## The RAG pipeline (five stages)
 
 ```
-corpus/*.md ──► load ──► chunk ──► embed ──► vector store
-                                                 │
-   user query ──► embed ──► cosine search ───────┘──► top-k chunks ──► inject into Pi turn
+corpus/*.md, *.pdf ─► convert ─► load ─► chunk ─► embed ─► vector store
+                                                              │  (memory or pgvector)
+   agent calls rag_search(query) ─► embed ─► cosine search ───┘─► top-k hits ─► returned to the agent
 ```
 
 | Stage | Code | Requirements |
 |-------|------|--------------|
-| Load documents | `src/loader.ts` | FR-1..FR-5 |
-| Chunk text | `src/chunker.ts` | FR-6..FR-9 |
-| Embed (pluggable, default deterministic) | `src/embedder.ts` | FR-10..FR-13 |
-| Store + cosine search | `src/vectorStore.ts` | FR-14, FR-18..FR-22 |
-| Build index + retrieve | `src/pipeline.ts` | FR-15..FR-22 |
-| Pi integration | `src/extension.ts` | FR-23..FR-30 |
+| Convert PDFs to Markdown (offline) | `src/pdfConvert.ts` | FR-PDF-* |
+| Load documents | `src/loader.ts` | FR-LOAD-* |
+| Chunk text | `src/chunker.ts` | FR-CHUNK-* |
+| Embed (pluggable, default deterministic) | `src/embedder.ts` | FR-EMBED-* |
+| Store + cosine search (memory / pgvector) | `src/vectorStore.ts`, `src/pgVectorStore.ts` | FR-RETR-*, FR-STORE-* |
+| Build index + retrieve | `src/pipeline.ts` | FR-INDEX-*, FR-RETR-* |
+| Pi integration (`rag_search` tool) | `src/extension.ts` | FR-AGENT-* |
 
 ## Requirements
 
@@ -38,9 +42,24 @@ corpus/*.md ──► load ──► chunk ──► embed ──► vector stor
 npm install
 ```
 
-The runtime pipeline (`src/`) uses **only Node.js built-ins** — no third-party
-or network dependencies. The dev dependencies (`typescript`, `vitest`, `tsx`)
-are used only for building and testing.
+The core runtime pipeline (loading, chunking, deterministic embedding, in-memory
+store) uses **only Node.js built-ins** — no network access. Two capabilities pull
+in small, offline-friendly libraries only when you opt into them: PDF conversion
+(`unpdf`, a bundled pure-JS PDF reader) and the pgvector backend (`pg` +
+`pgvector`). The deterministic default path never loads them.
+
+## Convert PDFs to Markdown (CLI)
+
+RAG can ingest PDFs by first converting them to Markdown, entirely offline:
+
+```bash
+npm run convert-pdf -- --out corpus report.pdf whitepaper.pdf
+```
+
+Each input `<name>.pdf` becomes `<name>.md` in the `--out` directory (default:
+alongside the source). Text is extracted with the bundled `unpdf` reader — no
+network call. PDFs with no extractable text (e.g. pure scans) are skipped with a
+notice. Convert into `./corpus`, then run `npm run index` to include them.
 
 ## Build the index (CLI)
 
@@ -105,14 +124,53 @@ python tools/spec_check.py srs-rag.md
    loads extensions — for example `~/.pi/agent/extensions/` or `.pi/extensions/`
    — or publish it as a Pi package. See the
    [Pi extensions docs](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/docs/extensions.md).
-2. Put your documents in `./corpus` (`.txt` and `.md` supported).
-3. Start Pi. The extension builds the index on session start, injects retrieved
-   context before each turn, and adds two commands: `rag-stats` and `rag-query`.
+2. Put your documents in `./corpus` (`.txt` and `.md` supported; convert PDFs
+   first with `npm run convert-pdf`).
+3. Start Pi. The extension builds the index on session start and registers:
+   - a **`rag_search`** tool the agent invokes on demand with `{ query, topK? }`,
+     returning structured hits (source, score, text) to ground its answer;
+   - two slash commands for manual inspection: `rag-stats` and `rag-query`.
+
+Unlike earlier versions, the extension no longer auto-injects context on every
+turn — retrieval happens only when the agent chooses to call `rag_search`, so
+the model controls when it needs the corpus.
 
 Pi calls the default export with its `ExtensionAPI`. This project models the
 small slice of that API it uses with local interfaces (`PiExtensionApi` in
 `src/extension.ts`) so it stays dependency-free; for full type safety you can
 import `ExtensionAPI` from `@earendil-works/pi-coding-agent`.
+
+## Optional: a persistent pgvector backend
+
+By default the store is in-memory and rebuilt each run. For persistence across
+runs you can switch to a PostgreSQL + [pgvector](https://github.com/pgvector/pgvector)
+backend. A ready-to-use database is provided via Docker Compose:
+
+```bash
+docker compose up -d          # starts pgvector on host port 5433
+```
+
+Then point the config at it (see `rag.config.example.json`):
+
+```json
+{
+  "vectorStoreBackend": "pgvector",
+  "pgConnectionString": "postgres://rag:rag@localhost:5433/rag"
+}
+```
+
+Now `npm run index` writes the embeddings into pgvector, and later `npm run
+query` / the `rag_search` tool read them back **without rebuilding**. The store
+records the embedder name and dimension on first use and refuses a later run that
+mixes a different embedder or dimension.
+
+**Re-index caveat:** the pgvector store persists whatever you last indexed. After
+you change the corpus, the chunker settings, or the embedder, run `npm run index`
+again to refresh the stored vectors — stale rows are replaced transactionally.
+The pgvector backend returns the same ranked hits and scores as the in-memory
+store, so switching backends does not change retrieval behavior.
+
+When you are done, tear the database down with `docker compose down -v`.
 
 ## Configuration
 
@@ -126,14 +184,31 @@ Defaults (see `srs-rag.md`, Section 2.1):
 | `topK` | `3` |
 | `minScore` | `0.0` |
 | `embedderName` | `deterministic` |
+| `vectorStoreBackend` | `memory` |
+| `pgConnectionString` | _(unset; required only for `pgvector`)_ |
 
 Override any value by creating a `rag.config.json` in the working directory
 (see `rag.config.example.json`).
 
-## Swap in a real embedder
+## Switch the embedder (deterministic ↔ OpenAI)
 
-The embedder is pluggable (FR-13). Register another `Embedder` under a name and
-select it via `embedderName`:
+The embedder is pluggable and selected by name via `embedderName`. The default
+`deterministic` embedder is offline and repeatable — ideal for teaching and
+tests. An `openai` embedder (`src/openaiEmbedder.ts`, model
+`text-embedding-3-small`) is available for real semantic embeddings; select it
+in `rag.config.json` and provide an API key in the environment:
+
+```json
+{ "embedderName": "openai" }
+```
+
+Switching the embedder changes the vector space, so re-run `npm run index` after
+changing it (and, with the pgvector backend, the dimension guard enforces this).
+
+### Register a custom embedder programmatically
+
+To add your own `Embedder` (anything implementing `{ name, dimensions,
+embed(text) }`), register it and select it by name:
 
 ```ts
 import { createRagExtension } from "./src/extension.js";
@@ -141,17 +216,21 @@ import { EmbedderRegistry, DeterministicEmbedder } from "./src/embedder.js";
 
 const registry = new EmbedderRegistry()
   .register(new DeterministicEmbedder())
-  .register(myOpenAiEmbedder); // implements { name, dimensions, embed(text) }
+  .register(myEmbedder); // implements { name, dimensions, embed(text) }
 
-createRagExtension({ registry, config: { embedderName: myOpenAiEmbedder.name } });
+createRagExtension({ registry, config: { embedderName: myEmbedder.name } });
 ```
 
 ## Project layout
 
 ```
 srs-rag.md                 The Software Requirements Specification (spec-first)
+design.md                  The Software Design Document
+plan.md                    The work plan (PR-by-PR)
 tools/spec_check.py        Mechanical spec reviewer
-src/                       Pipeline stages + Pi extension
+docker-compose.yml         Optional pgvector database for the persistent backend
+src/                       Pipeline stages, PDF conversion, stores, Pi extension
 corpus/                    Teaching documents
-test/acceptance.test.ts    Executable acceptance tests (AT-1..AT-29)
+docs/rag-teaching.html     Illustrated walkthrough of the pipeline
+test/                      Executable acceptance and unit tests
 ```
