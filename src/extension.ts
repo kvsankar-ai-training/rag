@@ -1,36 +1,24 @@
 /**
- * Pi coding-agent extension that injects retrieved context before each turn
- * (FR-23..FR-30).
+ * Pi coding-agent extension exposing an agent-invocable RAG search tool
+ * (FR-PI-REGISTER, FR-PI-BUILDONSTART, FR-AGENT-*). The extension builds the
+ * index once on session start and registers a `rag_search` tool the agent calls
+ * on demand; it performs no automatic per-turn context injection
+ * (FR-AGENT-NOAUTOINJECT, DEC-AGENTTOOL).
  *
  * The Pi host calls the default export with its ExtensionAPI. To stay offline
- * with no third-party runtime dependency (NFR-1), we describe the small slice
- * of that API we use with local structural interfaces instead of importing the
- * `@earendil-works/pi-coding-agent` types. The shapes match Pi's documented API:
- *   - `before_agent_start` carries `event.prompt` and may return `{ message }`.
- *   - `pi.registerCommand(name, spec)` registers a slash command.
+ * with no third-party runtime dependency (NFR-PORT-OFFLINE, DEC-PIAPI), we
+ * describe the small slice of that API we use with local structural interfaces
+ * instead of importing the `@earendil-works/pi-coding-agent` SDK. The TypeBox
+ * `Type` builder used for the tool parameter schema is provided by the host.
  */
 import { RagConfig, resolveConfig } from "./config.js";
 import { Embedder, EmbedderRegistry } from "./embedder.js";
 import { shellRegistry } from "./registry.js";
-import { formatContext, formatRetrieval, formatStats } from "./format.js";
+import { formatRetrieval, formatStats, renderHits } from "./format.js";
 import { IndexResult, buildIndex, retrieve } from "./pipeline.js";
 import { loadConfigFromFile } from "./loadConfig.js";
 import { createStore } from "./storeFactory.js";
-
-/** Persistent context message injected into a Pi turn (matches Pi's shape). */
-export interface InjectedMessage {
-  customType: string;
-  content: string;
-  display: boolean;
-}
-
-export interface BeforeAgentStartEvent {
-  prompt: string;
-}
-
-export interface BeforeAgentStartResult {
-  message?: InjectedMessage;
-}
+import { Hit } from "./vectorStore.js";
 
 export interface CommandResult {
   content: string;
@@ -41,10 +29,50 @@ export interface CommandSpec {
   handler: (args: string) => Promise<CommandResult> | CommandResult;
 }
 
+/** Minimal TypeBox-like schema builder the Pi host provides (IFACE-PIHOST, DEC-PIAPI). */
+export interface TypeBuilder {
+  Object(props: Record<string, unknown>): unknown;
+  String(): unknown;
+  Number(): unknown;
+  Optional(schema: unknown): unknown;
+}
+
+/** Result of a tool invocation: model-facing text plus structured details (FR-AGENT-TOOLHITS). */
+export interface AgentToolResult {
+  /** Text block the model reads. */
+  content: string;
+  /** Raw structured hits for the TUI (source id, score, text). */
+  details: Hit[];
+}
+
+/** Parameters the agent passes to the search tool (FR-AGENT-TOOLQUERY). */
+export interface SearchToolParams {
+  query?: unknown;
+  topK?: unknown;
+}
+
+/** A Pi tool definition registered through IFACE-PIHOST. */
+export interface ToolDefinition {
+  name: string;
+  label: string;
+  description: string;
+  parameters: unknown;
+  execute: (
+    toolCallId: string,
+    params: SearchToolParams,
+    signal?: AbortSignal,
+    onUpdate?: (update: unknown) => void,
+    ctx?: unknown,
+  ) => Promise<AgentToolResult>;
+}
+
 /** Minimal structural view of Pi's ExtensionAPI (only what this extension uses). */
 export interface PiExtensionApi {
   on(event: string, handler: (event: any, ctx?: any) => any): void;
   registerCommand(name: string, spec: CommandSpec): void;
+  registerTool(tool: ToolDefinition): void;
+  /** TypeBox builder provided by the host; used to declare the tool schema. */
+  Type?: TypeBuilder;
 }
 
 export interface RagExtensionOptions {
@@ -60,14 +88,15 @@ export interface RagExtension {
   rebuild(): Promise<void>;
   getBuildCount(): number;
   getState(): { result: IndexResult; embedder: Embedder } | null;
-  beforeAgentStart(event: BeforeAgentStartEvent): Promise<BeforeAgentStartResult>;
+  search(params: SearchToolParams, signal?: AbortSignal): Promise<AgentToolResult>;
   statsCommand(): Promise<CommandResult>;
   queryCommand(query: string): Promise<CommandResult>;
 }
 
 /**
  * Create a RAG extension instance. Returns both the Pi `register` hook and the
- * underlying behavior so each piece is testable without a running Pi (NFR-4).
+ * underlying behavior so each piece is testable without a running Pi
+ * (NFR-TEST-OFFLINE).
  */
 export function createRagExtension(options: RagExtensionOptions = {}): RagExtension {
   const registry = options.registry ?? shellRegistry();
@@ -91,37 +120,79 @@ export function createRagExtension(options: RagExtensionOptions = {}): RagExtens
     return state!;
   }
 
-  async function beforeAgentStart(
-    event: BeforeAgentStartEvent,
-  ): Promise<BeforeAgentStartResult> {
+  /**
+   * Validate the query and optional top-k, run retrieval, and return the hits
+   * as model-facing text plus structured details (FR-AGENT-TOOLVALIDATE,
+   * FR-AGENT-TOOLQUERY, FR-AGENT-TOOLHITS, FR-AGENT-TOOLEMPTY). Observes the
+   * abort signal and throws to signal a tool error.
+   */
+  async function search(params: SearchToolParams, signal?: AbortSignal): Promise<AgentToolResult> {
+    const query = params.query;
+    if (typeof query !== "string" || query.trim() === "") {
+      throw new Error("rag_search: 'query' must be a non-empty string"); // FR-AGENT-TOOLVALIDATE
+    }
+    if (params.topK !== undefined) {
+      const topK = params.topK;
+      if (typeof topK !== "number" || !Number.isInteger(topK) || topK <= 0) {
+        throw new Error("rag_search: 'topK' must be a positive integer"); // FR-AGENT-TOOLVALIDATE
+      }
+    }
+    if (signal?.aborted) throw new Error("rag_search: aborted before retrieval");
+
     const { result, embedder } = await ensureIndex();
-    const hits = await retrieve(result.store, config, embedder, event.prompt); // FR-25
-    if (hits.length === 0) return {}; // FR-28: no injection, turn proceeds unchanged
-    return {
-      message: {
-        customType: "rag-context",
-        content: formatContext(hits), // FR-26, FR-27
-        display: true,
-      },
-    };
+    const effectiveConfig =
+      params.topK !== undefined ? { ...config, topK: params.topK as number } : config;
+    const hits = await retrieve(result.store, effectiveConfig, embedder, query); // FR-AGENT-TOOLQUERY
+    if (signal?.aborted) throw new Error("rag_search: aborted during retrieval");
+
+    const rendered = renderHits(query, hits); // FR-AGENT-TOOLHITS, FR-AGENT-TOOLEMPTY
+    return { content: rendered.content, details: rendered.hits };
   }
 
   async function statsCommand(): Promise<CommandResult> {
     const { result } = await ensureIndex();
-    return { content: formatStats(result, config) }; // FR-29
+    return { content: formatStats(result, config) }; // FR-INSPECT-STATS
   }
 
   async function queryCommand(query: string): Promise<CommandResult> {
     const { result, embedder } = await ensureIndex();
-    const hits = await retrieve(result.store, config, embedder, query); // FR-30 (no model call)
+    const hits = await retrieve(result.store, config, embedder, query); // FR-INSPECT-QUERY (no model call)
     return { content: formatRetrieval(query, hits) };
+  }
+
+  /** Build the `rag_search` tool parameter schema from the host's TypeBox builder. */
+  function buildSchema(pi: PiExtensionApi): unknown {
+    const T = pi.Type;
+    if (T) {
+      return T.Object({ query: T.String(), topK: T.Optional(T.Number()) });
+    }
+    // Fallback plain schema when the host does not expose a TypeBox builder.
+    return {
+      type: "object",
+      properties: { query: { type: "string" }, topK: { type: "number" } },
+      required: ["query"],
+    };
   }
 
   function register(pi: PiExtensionApi): void {
     pi.on("session_start", async () => {
-      await rebuild(); // FR-24: build once per session
+      await rebuild(); // FR-PI-BUILDONSTART: build once per session
+      console.log("rag: index built for this session");
     });
-    pi.on("before_agent_start", (event: BeforeAgentStartEvent) => beforeAgentStart(event));
+
+    pi.registerTool({
+      name: "rag_search",
+      label: "RAG search",
+      description:
+        "Search the indexed corpus for chunks relevant to a query and return them as " +
+        "structured hits (source, score, text). Call this to ground answers in the corpus.",
+      parameters: buildSchema(pi), // FR-AGENT-REGISTERTOOL
+      execute: (_toolCallId, params, signal) => {
+        console.log("rag: rag_search invoked");
+        return search(params, signal);
+      },
+    });
+
     pi.registerCommand("rag-stats", {
       description: "Show RAG index statistics and configuration",
       handler: () => statsCommand(),
@@ -140,13 +211,13 @@ export function createRagExtension(options: RagExtensionOptions = {}): RagExtens
     rebuild,
     getBuildCount: () => buildCount,
     getState: () => state,
-    beforeAgentStart,
+    search,
     statsCommand,
     queryCommand,
   };
 }
 
-/** Default export: the Pi extension factory (FR-23). */
+/** Default export: the Pi extension factory (FR-PI-REGISTER). */
 export default function ragExtension(pi: PiExtensionApi): void {
   createRagExtension({ config: loadConfigFromFile() }).register(pi);
 }

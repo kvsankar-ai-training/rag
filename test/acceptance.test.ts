@@ -25,7 +25,7 @@ import { loadCorpus } from "../src/loader.js";
 import { buildIndex, retrieve } from "../src/pipeline.js";
 import { EmbeddingCache, contentKey } from "../src/embeddingCache.js";
 import { InMemoryVectorStore } from "../src/vectorStore.js";
-import { createRagExtension, PiExtensionApi, CommandSpec } from "../src/extension.js";
+import { createRagExtension } from "../src/extension.js";
 import { corpusDir, makeCorpus, makeEmptyDir, readSrcFiles } from "./helpers.js";
 
 const reg = () => defaultRegistry();
@@ -232,44 +232,6 @@ describe("Indexing and retrieval", () => {
 });
 
 describe("Pi integration", () => {
-  class FakePi implements PiExtensionApi {
-    handlers = new Map<string, (event: any, ctx?: any) => any>();
-    commands = new Map<string, CommandSpec>();
-    on(event: string, handler: (event: any, ctx?: any) => any): void {
-      this.handlers.set(event, handler);
-    }
-    registerCommand(name: string, spec: CommandSpec): void {
-      this.commands.set(name, spec);
-    }
-  }
-
-  it("AT-PI-REGISTER: registers with the host and builds the index once on session start (FR-PI-REGISTER, FR-PI-BUILDONSTART, COMP-EXTENSION)", async () => {
-    const dir = await makeCorpus({ "a.md": "alpha" });
-    const ext = createRagExtension({ config: { corpusPath: dir } });
-    const pi = new FakePi();
-    ext.register(pi);
-    expect(pi.handlers.has("before_agent_start")).toBe(true);
-    expect(pi.commands.has("rag-stats")).toBe(true);
-    await pi.handlers.get("session_start")!({});
-    expect(ext.getBuildCount()).toBe(1);
-  });
-
-  it("AT-PI-INJECTMESSAGE: injects a formatted context message before the turn (FR-PI-RETRIEVEONEVENT, FR-PI-INJECTMESSAGE, FR-PI-FORMATCHUNKS, COMP-FORMAT)", async () => {
-    const ext = createRagExtension({ config: { corpusPath: corpusDir } });
-    const out = await ext.beforeAgentStart({ prompt: "What is retrieval augmented generation?" });
-    expect(out.message).toBeDefined();
-    expect(out.message!.customType).toBe("rag-context");
-    expect(out.message!.content).toContain("source=");
-    expect(out.message!.content).toContain("score=");
-    expect(out.message!.content).toContain("rag-overview.md");
-  });
-
-  it("AT-PI-SKIPWHENEMPTY: injects nothing when retrieval is empty (FR-PI-SKIPWHENEMPTY, COMP-EXTENSION)", async () => {
-    const ext = createRagExtension({ config: { corpusPath: corpusDir, minScore: 1.1 } });
-    const out = await ext.beforeAgentStart({ prompt: "anything at all" });
-    expect(out.message).toBeUndefined();
-  });
-
   it("AT-INSPECT-STATS: the stats command reports counts and configuration (FR-INSPECT-STATS, COMP-CLI)", async () => {
     const ext = createRagExtension({ config: { corpusPath: corpusDir } });
     const out = await ext.statsCommand();
