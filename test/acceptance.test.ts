@@ -26,13 +26,15 @@ import { buildIndex, retrieve } from "../src/pipeline.js";
 import { EmbeddingCache, contentKey } from "../src/embeddingCache.js";
 import { InMemoryVectorStore } from "../src/vectorStore.js";
 import { createRagExtension } from "../src/extension.js";
-import { corpusDir, makeCorpus, makeEmptyDir, readSrcFiles } from "./helpers.js";
+import { corpusDir, makeCorpus, makeEmptyDir, readSrcFiles, repoRoot } from "./helpers.js";
 
 const reg = () => defaultRegistry();
 const cfg = (over = {}) => resolveConfig(over);
 
 describe("Document loading", () => {
   it("AT-LOAD-STABLEIDS: loads supported documents with stable ids (FR-LOAD-READSUPPORTED, FR-LOAD-STABLEID, COMP-LOADER)", async () => {
+    // TEST-LOADER-CORPUS: the loader reads a corpus and assigns each document a
+    // stable id derived from its filename (COMP-LOADER).
     const dir = await makeCorpus({ "a.md": "alpha", "b.md": "beta" });
     const result = await loadCorpus(dir);
     expect(result.documents.map((d) => d.id).sort()).toEqual(["a.md", "b.md"]);
@@ -66,6 +68,8 @@ describe("Chunking", () => {
   ).join("");
 
   it("AT-CHUNK-MAXSIZE: every chunk is at most the configured size (FR-CHUNK-MAXSIZE, COMP-CHUNKER)", () => {
+    // TEST-CHUNKER-SPLIT: the chunker splits text into bounded, overlapping
+    // pieces so no chunk exceeds the configured size (COMP-CHUNKER).
     const chunks = chunkText("d", text, 400, 100);
     for (const c of chunks) expect(c.text.length).toBeLessThanOrEqual(400);
   });
@@ -337,6 +341,8 @@ describe("Configuration and non-functional requirements", () => {
   });
 
   it("AT-CACHE-REUSE: caches embeddings so a rebuild re-embeds no chunk (FR-CACHE-READPATH, FR-CACHE-EMBEDONMISS, FR-CACHE-REUSEONHIT, FR-CACHE-WRITEFILE, COMP-CACHE, COMP-PIPELINE)", async () => {
+    // TEST-CACHE-REUSE: the content-keyed embedding cache lets a second index
+    // build reuse stored vectors so no chunk is re-embedded (COMP-CACHE).
     const os = await import("node:os");
     const path = await import("node:path");
     const { existsSync } = await import("node:fs");
@@ -384,3 +390,29 @@ describe("Configuration and non-functional requirements", () => {
     expect(cache.get(a2)).toEqual([0.1, 0.2]);
   });
 });
+
+describe("Ask end-to-end smoke", () => {
+  it("runs the ask entrypoint offline and skips the model when no context is retrieved", async () => {
+    // TEST-ASK-SMOKE: smoke-test the full COMP-ASK entrypoint end to end,
+    // offline. Running it against an empty working directory (no ./corpus) means
+    // retrieval returns no hits, so the guard prints the no-context message and
+    // never spawns the upstream Pi agent (NFR-NODE-VERSION18, COMP-ASK).
+    const { spawnSync } = await import("node:child_process");
+    const path = await import("node:path");
+    const tsxCli = path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
+    const askEntry = path.join(repoRoot, "src", "ask.ts");
+    const emptyCwd = await makeEmptyDir();
+
+    const result = spawnSync(process.execPath, [tsxCli, askEntry, "who won the final?"], {
+      cwd: emptyCwd,
+      encoding: "utf-8",
+      env: { ...process.env, PI_RAG_MODEL: "" },
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("No relevant context was retrieved");
+    // The model boundary is never crossed: no "Asking Pi" progress line is printed.
+    expect(result.stdout).not.toContain("Asking Pi");
+  }, 30000);
+});
+
