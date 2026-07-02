@@ -2,8 +2,10 @@
  * Command-line entry point so learners can run the pipeline outside Pi
  * (supports NFR-9 documented usage).
  *
- *   npm run index            -> build the index and print statistics
- *   npm run query -- "text"  -> retrieve and print chunks for a query
+ *   npm run index                       -> build the index and print statistics
+ *   npm run index -- --corpus <dir>     -> build from a specific corpus folder
+ *   npm run query -- "text"             -> retrieve and print chunks for a query
+ *   npm run query -- --corpus <dir> "text"
  *   convert-pdf --out <dir> <file.pdf...> -> convert PDFs to Markdown
  */
 import { resolveConfig } from "./config.js";
@@ -14,6 +16,20 @@ import { loadConfigFromFile } from "./loadConfig.js";
 import { loadDotenv } from "./loadEnv.js";
 import { convertPdfs } from "./pdfConvert.js";
 import { createStore } from "./storeFactory.js";
+
+/** Pull `--corpus <path>` out of an argument list, returning it and the rest. */
+function extractCorpusOption(args: string[]): { corpusPath?: string; rest: string[] } {
+  const rest: string[] = [];
+  let corpusPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--corpus" && i + 1 < args.length) {
+      corpusPath = args[++i];
+    } else {
+      rest.push(args[i]);
+    }
+  }
+  return { corpusPath, rest };
+}
 
 /** Split a `convert-pdf` argument list into an optional --out dir and inputs. */
 function parseConvertArgs(args: string[]): { outDir?: string; inputs: string[] } {
@@ -36,13 +52,15 @@ async function main(): Promise<void> {
   const registry = shellRegistry();
 
   if (command === "index") {
-    const embedder = registry.get(config.embedderName);
-    const store = await createStore(config, {
+    const { corpusPath } = extractCorpusOption(rest);
+    const activeConfig = corpusPath ? { ...config, corpusPath } : config;
+    const embedder = registry.get(activeConfig.embedderName);
+    const store = await createStore(activeConfig, {
       embedderName: embedder.name,
       dimensions: embedder.dimensions,
     });
-    const result = await buildIndex(config, registry, store);
-    console.log(formatStats(result, config));
+    const result = await buildIndex(activeConfig, registry, store);
+    console.log(formatStats(result, activeConfig));
     for (const warning of result.warnings) console.warn(`warning: ${warning}`);
     for (const error of result.errors) console.error(`error: ${error}`);
     if (result.skipped.length > 0) {
@@ -52,19 +70,21 @@ async function main(): Promise<void> {
   }
 
   if (command === "query") {
-    const query = rest.join(" ").trim();
+    const { corpusPath, rest: queryParts } = extractCorpusOption(rest);
+    const activeConfig = corpusPath ? { ...config, corpusPath } : config;
+    const query = queryParts.join(" ").trim();
     if (!query) {
-      console.error('usage: npm run query -- "your question here"');
+      console.error('usage: npm run query -- [--corpus <dir>] "your question here"');
       process.exitCode = 1;
       return;
     }
-    const embedder = registry.get(config.embedderName);
-    const store = await createStore(config, {
+    const embedder = registry.get(activeConfig.embedderName);
+    const store = await createStore(activeConfig, {
       embedderName: embedder.name,
       dimensions: embedder.dimensions,
     });
-    const result = await buildIndex(config, registry, store);
-    const hits = await retrieve(result.store, config, embedder, query);
+    const result = await buildIndex(activeConfig, registry, store);
+    const hits = await retrieve(result.store, activeConfig, embedder, query);
     console.log(formatRetrieval(query, hits));
     return;
   }
@@ -88,7 +108,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('usage: npm run index | npm run query -- "your question"');
+  console.error('usage: npm run index [-- --corpus <dir>] | npm run query -- [--corpus <dir>] "your question"');
   process.exitCode = 1;
 }
 
