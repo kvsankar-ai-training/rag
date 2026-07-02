@@ -3,8 +3,9 @@
 **Document version:** 3.0
 **Status:** Draft for human review (revised to add agent-invoked search, PDF ingestion, and an optional pgvector backend)
 **Scope:** Product/system (small, self-contained teaching application)
-**Implementation Readiness:** Decomposable — this revision introduces three feature-scoped
-capabilities that require design, planning, and child slices before implementation.
+**Implementation Readiness:** Code-ready — the three feature-scoped capabilities have been
+carried through design (design.md v2.0) and a code-ready implementation plan (plan.md,
+check_plan 15/15) that slices them into per-PR work, so implementation can proceed.
 
 > Revision note: Version 3.0 adds three capabilities to the version 2.0 baseline: (1) an
 > agent-invoked Pi search tool that replaces automatic per-turn context injection, (2)

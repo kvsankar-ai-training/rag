@@ -2,7 +2,7 @@
 
 - Document version: 2.0
 - Parent specification: srs-rag.md (v3.0)
-- Implementation Readiness: **Decomposable** (three new features slice cleanly into per-feature PRs at plan stage; existing pipeline is already code-ready)
+- Implementation Readiness: **Code-ready** (no further LLD needed; the three features are sliced into per-PR work by plan.md, which passes check_plan 15/15; existing pipeline is already code-ready)
 - Status: Draft for review
 
 ## Overview
