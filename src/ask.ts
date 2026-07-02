@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { resolveConfig } from "./config.js";
-import { defaultRegistry } from "./embedder.js";
+import { shellRegistry } from "./registry.js";
 import { buildIndex, retrieve } from "./pipeline.js";
 import { loadConfigFromFile } from "./loadConfig.js";
 import { loadDotenv } from "./loadEnv.js";
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
   }
 
   const config = resolveConfig(loadConfigFromFile());
-  const registry = defaultRegistry();
+  const registry = shellRegistry();
 
   // --- Retrieval (this project) ---
   const result = await buildIndex(config, registry);

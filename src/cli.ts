@@ -6,7 +6,7 @@
  *   npm run query -- "text"  -> retrieve and print chunks for a query
  */
 import { resolveConfig } from "./config.js";
-import { defaultRegistry } from "./embedder.js";
+import { shellRegistry } from "./registry.js";
 import { formatRetrieval, formatStats } from "./format.js";
 import { buildIndex, retrieve } from "./pipeline.js";
 import { loadConfigFromFile } from "./loadConfig.js";
@@ -16,7 +16,7 @@ async function main(): Promise<void> {
   loadDotenv();
   const [command, ...rest] = process.argv.slice(2);
   const config = resolveConfig(loadConfigFromFile());
-  const registry = defaultRegistry();
+  const registry = shellRegistry();
 
   if (command === "index") {
     const result = await buildIndex(config, registry);

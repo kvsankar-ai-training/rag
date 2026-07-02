@@ -1,9 +1,12 @@
 /**
  * Embedder interface, a default offline deterministic embedder, and a registry
- * so the active embedder can be selected by name (FR-10..FR-13, NFR-2).
+ * so the active embedder can be selected by name (FR-10..FR-13, NFR-2). This
+ * module is pure LAYER-CORE: its registry seed holds only the deterministic
+ * embedder, and shell entry points register network-backed adapters such as
+ * OpenAI into it, so the core never imports any transport (C-CORE-PURE,
+ * DEC-REGISTRY).
  */
 import { ConfigError } from "./config.js";
-import { OpenAIEmbedder } from "./openaiEmbedder.js";
 
 /** Converts a text string into a fixed-length numeric vector (FR-10). */
 export interface Embedder {
@@ -91,9 +94,11 @@ export class EmbedderRegistry {
   }
 }
 
-/** Registry pre-populated with the offline default plus the OpenAI embedder. */
+/**
+ * Core registry seeded with the offline deterministic embedder only. Shell
+ * composition (src/registry.ts) registers the OpenAI embedder on top of this so
+ * LAYER-CORE stays free of any network transport (DEC-REGISTRY, C-CORE-PURE).
+ */
 export function defaultRegistry(): EmbedderRegistry {
-  return new EmbedderRegistry()
-    .register(new DeterministicEmbedder())
-    .register(new OpenAIEmbedder());
+  return new EmbedderRegistry().register(new DeterministicEmbedder());
 }

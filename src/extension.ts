@@ -10,7 +10,8 @@
  *   - `pi.registerCommand(name, spec)` registers a slash command.
  */
 import { RagConfig, resolveConfig } from "./config.js";
-import { Embedder, EmbedderRegistry, defaultRegistry } from "./embedder.js";
+import { Embedder, EmbedderRegistry } from "./embedder.js";
+import { shellRegistry } from "./registry.js";
 import { formatContext, formatRetrieval, formatStats } from "./format.js";
 import { IndexResult, buildIndex, retrieve } from "./pipeline.js";
 import { loadConfigFromFile } from "./loadConfig.js";
@@ -68,7 +69,7 @@ export interface RagExtension {
  * underlying behavior so each piece is testable without a running Pi (NFR-4).
  */
 export function createRagExtension(options: RagExtensionOptions = {}): RagExtension {
-  const registry = options.registry ?? defaultRegistry();
+  const registry = options.registry ?? shellRegistry();
   const config = resolveConfig(options.config);
   let state: { result: IndexResult; embedder: Embedder } | null = null;
   let buildCount = 0;
