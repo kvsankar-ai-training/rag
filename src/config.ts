@@ -23,9 +23,16 @@ export interface RagConfig {
   minScore: number;
   /** Name of the embedder to use, looked up in the registry. */
   embedderName: string;
+  /** Vector store backend to use: the in-memory store or pgvector (FR-STORE-SELECTBACKEND). */
+  vectorStoreBackend: string;
+  /** Optional PostgreSQL connection string for the pgvector backend. */
+  pgConnectionString?: string;
   /** Optional path to a content-addressed embedding cache file (FR-32). */
   embeddingCachePath?: string;
 }
+
+/** The vector store backends the pipeline knows how to select (FR-STORE-SELECTBACKEND). */
+export const VECTOR_STORE_BACKENDS = ["memory", "pgvector"] as const;
 
 /** Documented defaults (see srs-rag.md, Section 2.1). */
 export const DEFAULT_CONFIG: RagConfig = {
@@ -35,6 +42,7 @@ export const DEFAULT_CONFIG: RagConfig = {
   topK: 3,
   minScore: 0.0,
   embedderName: "deterministic",
+  vectorStoreBackend: "memory",
 };
 
 function stripUndefined<T extends object>(partial: Partial<T>): Partial<T> {
@@ -73,6 +81,19 @@ export function validateConfig(config: RagConfig, embedderNames: Iterable<string
   if (!names.has(config.embedderName)) {
     throw new ConfigError(
       `unknown embedder "${config.embedderName}"; registered: ${[...names].join(", ")}`,
+    );
+  }
+  if (!(VECTOR_STORE_BACKENDS as readonly string[]).includes(config.vectorStoreBackend)) {
+    throw new ConfigError(
+      `unknown vectorStoreBackend "${config.vectorStoreBackend}"; supported: ${VECTOR_STORE_BACKENDS.join(", ")}`,
+    );
+  }
+  if (
+    config.pgConnectionString !== undefined &&
+    (typeof config.pgConnectionString !== "string" || config.pgConnectionString.trim() === "")
+  ) {
+    throw new ConfigError(
+      `pgConnectionString must be a non-empty string when provided, got ${config.pgConnectionString}`,
     );
   }
   if (
