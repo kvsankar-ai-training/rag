@@ -13,6 +13,7 @@ import { buildIndex, retrieve } from "./pipeline.js";
 import { loadConfigFromFile } from "./loadConfig.js";
 import { loadDotenv } from "./loadEnv.js";
 import { convertPdfs } from "./pdfConvert.js";
+import { createStore } from "./storeFactory.js";
 
 /** Split a `convert-pdf` argument list into an optional --out dir and inputs. */
 function parseConvertArgs(args: string[]): { outDir?: string; inputs: string[] } {
@@ -35,7 +36,12 @@ async function main(): Promise<void> {
   const registry = shellRegistry();
 
   if (command === "index") {
-    const result = await buildIndex(config, registry);
+    const embedder = registry.get(config.embedderName);
+    const store = await createStore(config, {
+      embedderName: embedder.name,
+      dimensions: embedder.dimensions,
+    });
+    const result = await buildIndex(config, registry, store);
     console.log(formatStats(result, config));
     for (const warning of result.warnings) console.warn(`warning: ${warning}`);
     for (const error of result.errors) console.error(`error: ${error}`);
@@ -52,8 +58,12 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const result = await buildIndex(config, registry);
     const embedder = registry.get(config.embedderName);
+    const store = await createStore(config, {
+      embedderName: embedder.name,
+      dimensions: embedder.dimensions,
+    });
+    const result = await buildIndex(config, registry, store);
     const hits = await retrieve(result.store, config, embedder, query);
     console.log(formatRetrieval(query, hits));
     return;

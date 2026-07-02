@@ -27,15 +27,22 @@ export interface IndexResult {
  * Build the index by loading, chunking, and embedding the corpus in one
  * operation (FR-15). Configuration is validated first; invalid values throw
  * ConfigError (FR-9, NFR-8). A missing corpus is reported, not thrown (FR-4).
+ * An already-initialized store may be injected (IFACE-STOREFACTORY,
+ * DEC-STOREINJECT); otherwise a fresh in-memory store is created and initialized.
  */
 export async function buildIndex(
   config: RagConfig,
   registry: EmbedderRegistry,
+  injectedStore?: VectorStore,
 ): Promise<IndexResult> {
   validateConfig(config, registry.names()); // FR-9, NFR-8 (throws ConfigError)
   const embedder = registry.get(config.embedderName);
-  const store = new InMemoryVectorStore();
-  await store.init({ embedderName: embedder.name, dimensions: embedder.dimensions });
+  let store = injectedStore;
+  if (!store) {
+    const created = new InMemoryVectorStore();
+    await created.init({ embedderName: embedder.name, dimensions: embedder.dimensions });
+    store = created;
+  }
 
   let load;
   try {

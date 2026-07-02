@@ -15,6 +15,7 @@ import { shellRegistry } from "./registry.js";
 import { formatContext, formatRetrieval, formatStats } from "./format.js";
 import { IndexResult, buildIndex, retrieve } from "./pipeline.js";
 import { loadConfigFromFile } from "./loadConfig.js";
+import { createStore } from "./storeFactory.js";
 
 /** Persistent context message injected into a Pi turn (matches Pi's shape). */
 export interface InjectedMessage {
@@ -75,8 +76,13 @@ export function createRagExtension(options: RagExtensionOptions = {}): RagExtens
   let buildCount = 0;
 
   async function rebuild(): Promise<void> {
-    const result = await buildIndex(config, registry);
-    state = { result, embedder: registry.get(config.embedderName) };
+    const embedder = registry.get(config.embedderName);
+    const store = await createStore(config, {
+      embedderName: embedder.name,
+      dimensions: embedder.dimensions,
+    });
+    const result = await buildIndex(config, registry, store);
+    state = { result, embedder };
     buildCount += 1;
   }
 
