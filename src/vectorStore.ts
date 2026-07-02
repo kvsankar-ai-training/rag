@@ -1,5 +1,10 @@
 /**
- * In-memory vector store with cosine-similarity search (FR-14, FR-18..FR-22).
+ * Async vector-store seam (IFACE-VECTORSTORE, DEC-STOREASYNC) and its in-memory
+ * implementation (COMP-STORE). The async signatures let a persistent backend
+ * such as pgvector (COMP-PGVECTORSTORE) implement the same interface later
+ * without changing the pipeline. Cosine-similarity search ranks chunks
+ * (FR-RETR-COSINESCORE, FR-RETR-TOPK, FR-RETR-MINSCORE); an empty store or a
+ * zero-magnitude query yields [] (FR-RETR-EMPTYSTORE, FR-RETR-ZEROVECTOR).
  */
 
 export interface StoredChunk {
@@ -15,8 +20,30 @@ export interface SearchHit {
   docId: string;
   start: number;
   text: string;
-  /** Cosine similarity between the query and this chunk (FR-22). */
+  /** Cosine similarity between the query and this chunk (FR-RETR-SOURCEANDSCORE). */
   score: number;
+}
+
+/** Forward-compatible alias for SearchHit used by newer design interfaces. */
+export type Hit = SearchHit;
+
+/** Embedder identity and vector width recorded when a store is initialized. */
+export interface StoreMeta {
+  embedderName: string;
+  dimensions: number;
+}
+
+/**
+ * A vector store the pipeline talks to through an async seam (IFACE-VECTORSTORE).
+ * `init` records the embedder/dimension for a store instance, `replaceCorpus`
+ * swaps the full set transactionally, `upsert` adds or updates by id, and
+ * `query` ranks stored chunks against a query vector.
+ */
+export interface VectorStore {
+  init(meta: StoreMeta): Promise<void>;
+  replaceCorpus(records: StoredChunk[]): Promise<void>;
+  upsert(records: StoredChunk[]): Promise<void>;
+  query(vector: number[], topK: number, minScore: number): Promise<SearchHit[]>;
 }
 
 /** Cosine similarity of two vectors; returns 0 if either has zero magnitude. */
@@ -34,37 +61,50 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-/** Holds embedded chunks and ranks them against a query vector. */
-export class VectorStore {
-  private readonly items: StoredChunk[] = [];
+/** In-memory vector store; holds embedded chunks and ranks them by cosine (COMP-STORE). */
+export class InMemoryVectorStore implements VectorStore {
+  private items: StoredChunk[] = [];
+  private meta: StoreMeta | undefined;
 
-  add(chunk: StoredChunk): void {
-    this.items.push(chunk);
+  /** Record the embedder/dimension and start from an empty set (IFACE-VECTORSTORE). */
+  async init(meta: StoreMeta): Promise<void> {
+    this.meta = meta;
+    this.items = [];
   }
 
-  get size(): number {
-    return this.items.length;
+  /** Replace the full set of stored chunks in one transactional swap. */
+  async replaceCorpus(records: StoredChunk[]): Promise<void> {
+    this.items = records.slice();
+  }
+
+  /** Insert new chunks or update existing ones, matching on chunk id. */
+  async upsert(records: StoredChunk[]): Promise<void> {
+    for (const record of records) {
+      const index = this.items.findIndex((item) => item.id === record.id);
+      if (index === -1) this.items.push(record);
+      else this.items[index] = record;
+    }
   }
 
   /**
    * Return at most `topK` chunks scoring at or above `minScore`, ordered by
-   * descending similarity (FR-RETR-COSINESCORE, FR-RETR-TOPK, FR-RETR-MINSCORE). An empty store
-   * or a zero-magnitude query yields [] (FR-RETR-EMPTYSTORE, FR-RETR-ZEROVECTOR). Ties break by
-   * chunk id for determinism.
+   * descending similarity (FR-RETR-COSINESCORE, FR-RETR-TOPK, FR-RETR-MINSCORE).
+   * An empty store or a zero-magnitude query yields [] (FR-RETR-EMPTYSTORE,
+   * FR-RETR-ZEROVECTOR). Ties break by chunk id for determinism.
    */
-  search(queryVector: number[], topK: number, minScore: number): SearchHit[] {
+  async query(vector: number[], topK: number, minScore: number): Promise<SearchHit[]> {
     if (this.items.length === 0) return []; // FR-RETR-EMPTYSTORE
 
     // A zero-magnitude query vector (e.g. a token-less, punctuation-only, or
     // non-ASCII query) is similar to nothing; return no results rather than an
     // arbitrary top-k at score 0 (FR-RETR-ZEROVECTOR, NFR-REL-EMPTYNOERROR).
     let queryNorm = 0;
-    for (const value of queryVector) queryNorm += value * value;
+    for (const value of vector) queryNorm += value * value;
     if (queryNorm === 0) return [];
 
     const hits: SearchHit[] = [];
     for (const item of this.items) {
-      const score = cosineSimilarity(queryVector, item.vector); // FR-RETR-COSINESCORE
+      const score = cosineSimilarity(vector, item.vector); // FR-RETR-COSINESCORE
       if (score < minScore) continue; // FR-RETR-MINSCORE
       hits.push({
         id: item.id,

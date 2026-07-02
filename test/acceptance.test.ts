@@ -24,7 +24,7 @@ import { OpenAIEmbedder } from "../src/openaiEmbedder.js";
 import { loadCorpus } from "../src/loader.js";
 import { buildIndex, retrieve } from "../src/pipeline.js";
 import { EmbeddingCache, contentKey } from "../src/embeddingCache.js";
-import { VectorStore } from "../src/vectorStore.js";
+import { InMemoryVectorStore } from "../src/vectorStore.js";
 import { createRagExtension, PiExtensionApi, CommandSpec } from "../src/extension.js";
 import { corpusDir, makeCorpus, makeEmptyDir, readSrcFiles } from "./helpers.js";
 
@@ -48,7 +48,7 @@ describe("Document loading", () => {
   it("AT-LOAD-MISSINGDIR: reports a missing corpus and leaves the index empty (FR-LOAD-MISSINGDIR, COMP-LOADER)", async () => {
     const missing = "./definitely-not-a-real-corpus-dir";
     const result = await buildIndex(cfg({ corpusPath: missing }), reg());
-    expect(result.store.size).toBe(0);
+    expect(result.stats.chunks).toBe(0);
     expect(result.errors.join(" ")).toContain(missing);
   });
 
@@ -155,7 +155,7 @@ describe("Embedding", () => {
         json: async () => ({ data }),
       };
     }) as unknown as typeof fetch;
-    const embedder = new OpenAIEmbedder({ apiKey: "test-key", fetchImpl: fakeFetch });
+    const embedder = new OpenAIEmbedder({ apiKey: "fake-api-key", fetchImpl: fakeFetch });
     const vectors = await embedder.embedMany(["a", "b"]);
     expect(vectors).toHaveLength(2);
     for (const v of vectors) {
@@ -170,7 +170,11 @@ describe("Indexing and retrieval", () => {
     const dir = await makeCorpus({ "a.md": "one", "b.md": "two", "c.md": "three" });
     const result = await buildIndex(cfg({ corpusPath: dir }), reg());
     expect(result.stats.documents).toBe(3);
-    expect(result.store.size).toBe(result.stats.chunks);
+    // Oracle: with minScore=-1 the store returns every stored vector, so the
+    // hit count equals the reported chunk count (COMP-STORE async query).
+    const probe = await reg().get("deterministic").embed("one");
+    const stored = await result.store.query(probe, 1000, -1);
+    expect(stored.length).toBe(result.stats.chunks);
   });
 
   it("AT-RETR-RANKED: returns top-k chunks ranked by cosine similarity (FR-RETR-EMBEDQUERY, FR-RETR-COSINESCORE, FR-RETR-TOPK, COMP-STORE)", async () => {
@@ -196,9 +200,10 @@ describe("Indexing and retrieval", () => {
     expect(hits).toEqual([]);
   });
 
-  it("AT-RETR-EMPTYSTORE: empty store returns no result and does not throw (FR-RETR-EMPTYSTORE, COMP-STORE)", () => {
-    const store = new VectorStore();
-    expect(store.search([1, 0, 0], 3, 0)).toEqual([]);
+  it("AT-RETR-EMPTYSTORE: empty store returns no result and does not throw (FR-RETR-EMPTYSTORE, COMP-STORE)", async () => {
+    const store = new InMemoryVectorStore();
+    await store.init({ embedderName: "deterministic", dimensions: 256 });
+    expect(await store.query([1, 0, 0], 3, 0)).toEqual([]);
   });
 
   it("AT-RETR-SOURCEANDSCORE: each hit includes source id and score (FR-RETR-SOURCEANDSCORE, COMP-STORE)", async () => {
@@ -326,9 +331,10 @@ describe("Configuration and non-functional requirements", () => {
     const chunks = chunkText(load.documents[0].id, load.documents[0].text, 500, 100);
     const embedder = new DeterministicEmbedder();
     const vector = embedder.embed(chunks[0].text);
-    const store = new VectorStore();
-    store.add({ id: "a#0", docId: "a.md", start: 0, text: chunks[0].text, vector });
-    const hits = store.search(embedder.embed("alpha"), 3, 0);
+    const store = new InMemoryVectorStore();
+    await store.init({ embedderName: embedder.name, dimensions: embedder.dimensions });
+    await store.upsert([{ id: "a#0", docId: "a.md", start: 0, text: chunks[0].text, vector }]);
+    const hits = await store.query(embedder.embed("alpha"), 3, 0);
     expect(hits[0].docId).toBe("a.md");
   });
 

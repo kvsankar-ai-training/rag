@@ -7,7 +7,7 @@ import { RagConfig, validateConfig } from "./config.js";
 import { Embedder, EmbedderRegistry } from "./embedder.js";
 import { EmbeddingCache, contentKey } from "./embeddingCache.js";
 import { CorpusNotFoundError, loadCorpus } from "./loader.js";
-import { SearchHit, VectorStore } from "./vectorStore.js";
+import { InMemoryVectorStore, SearchHit, StoredChunk, VectorStore } from "./vectorStore.js";
 
 export interface IndexStats {
   documents: number;
@@ -34,7 +34,8 @@ export async function buildIndex(
 ): Promise<IndexResult> {
   validateConfig(config, registry.names()); // FR-9, NFR-8 (throws ConfigError)
   const embedder = registry.get(config.embedderName);
-  const store = new VectorStore();
+  const store = new InMemoryVectorStore();
+  await store.init({ embedderName: embedder.name, dimensions: embedder.dimensions });
 
   let load;
   try {
@@ -61,15 +62,14 @@ export async function buildIndex(
   }
 
   const vectors = await embedChunks(embedder, config, pending); // FR-14, FR-32..FR-36
-  pending.forEach((chunk, i) => {
-    store.add({
-      id: `${chunk.docId}#${chunk.start}`,
-      docId: chunk.docId,
-      start: chunk.start,
-      text: chunk.text,
-      vector: vectors[i],
-    });
-  });
+  const records: StoredChunk[] = pending.map((chunk, i) => ({
+    id: `${chunk.docId}#${chunk.start}`,
+    docId: chunk.docId,
+    start: chunk.start,
+    text: chunk.text,
+    vector: vectors[i],
+  }));
+  await store.replaceCorpus(records); // FR-INDEX-STORECHUNK, FR-INDEX-BUILDONEPASS
 
   return {
     store,
@@ -135,5 +135,5 @@ export async function retrieve(
   query: string,
 ): Promise<SearchHit[]> {
   const queryVector = await embedder.embed(query); // FR-17
-  return store.search(queryVector, config.topK, config.minScore);
+  return store.query(queryVector, config.topK, config.minScore);
 }
