@@ -4,7 +4,25 @@
  */
 import { IndexResult } from "./pipeline.js";
 import { RagConfig } from "./config.js";
-import { SearchHit } from "./vectorStore.js";
+import { Hit, SearchHit } from "./vectorStore.js";
+
+/** A rendered tool result: the text the model reads plus the raw structured hits. */
+export interface RenderedHits {
+  /** Model-facing text block placed in the tool `content` (FR-AGENT-TOOLHITS). */
+  content: string;
+  /** Raw structured hits placed in the tool `details` (FR-AGENT-TOOLHITS, FR-AGENT-TOOLEMPTY). */
+  hits: Hit[];
+}
+
+/**
+ * Render retrieved hits for the agent search tool: the model-facing text block
+ * (source and score per hit, or an explicit no-results message when empty) plus
+ * the raw structured hits the extension places in the tool `details`
+ * (FR-AGENT-TOOLHITS, FR-AGENT-TOOLEMPTY).
+ */
+export function renderHits(query: string, hits: Hit[]): RenderedHits {
+  return { content: formatRetrieval(query, hits), hits };
+}
 
 /** Format retrieved chunks for injection into a Pi turn (FR-27). */
 export function formatContext(hits: SearchHit[]): string {
