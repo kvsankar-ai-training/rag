@@ -71,8 +71,14 @@ describe("agent search tool", () => {
     expect(result.details[0]).toHaveProperty("docId");
     expect(result.details[0]).toHaveProperty("score");
     expect(result.details[0]).toHaveProperty("text");
-    expect(result.content).toContain("source=");
-    expect(result.content).toContain("score=");
+    // Pi requires content as an array of { type: "text", text } blocks, not a bare
+    // string (its renderer calls content.filter). Guards against a regression that
+    // crashed Pi's interactive tool renderer.
+    expect(Array.isArray(result.content)).toBe(true);
+    expect(result.content.every((c) => c.type === "text")).toBe(true);
+    const text = result.content.map((c) => c.text).join("\n");
+    expect(text).toContain("source=");
+    expect(text).toContain("score=");
   });
 
   it("rejects an empty query or a non-positive-integer top-k without retrieving", async () => {
@@ -97,7 +103,8 @@ describe("agent search tool", () => {
 
     const result = await tool.execute("c", { query: "anything at all" });
     expect(result.details).toEqual([]);
-    expect(result.content).toContain("No chunks retrieved");
+    expect(Array.isArray(result.content)).toBe(true);
+    expect(result.content.map((c) => c.text).join("\n")).toContain("No chunks retrieved");
   });
 
   it("never registers an automatic per-turn injection hook", async () => {

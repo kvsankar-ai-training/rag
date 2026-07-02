@@ -17,6 +17,7 @@ import { shellRegistry } from "./registry.js";
 import { formatRetrieval, formatStats, renderHits } from "./format.js";
 import { IndexResult, buildIndex, retrieve } from "./pipeline.js";
 import { loadConfigFromFile } from "./loadConfig.js";
+import { loadDotenv } from "./loadEnv.js";
 import { createStore } from "./storeFactory.js";
 import { Hit } from "./vectorStore.js";
 
@@ -37,10 +38,19 @@ export interface TypeBuilder {
   Optional(schema: unknown): unknown;
 }
 
-/** Result of a tool invocation: model-facing text plus structured details (FR-AGENT-TOOLHITS). */
+/** A block of model-facing text content (mirrors Pi's `TextContent`). */
+export interface ToolTextContent {
+  type: "text";
+  text: string;
+}
+
+/** Result of a tool invocation: model-facing content plus structured details (FR-AGENT-TOOLHITS). */
 export interface AgentToolResult {
-  /** Text block the model reads. */
-  content: string;
+  /**
+   * Content blocks the model reads. Pi requires an array of content blocks
+   * (its renderer calls `content.filter(...)`), not a bare string.
+   */
+  content: ToolTextContent[];
   /** Raw structured hits for the TUI (source id, score, text). */
   details: Hit[];
 }
@@ -146,7 +156,8 @@ export function createRagExtension(options: RagExtensionOptions = {}): RagExtens
     if (signal?.aborted) throw new Error("rag_search: aborted during retrieval");
 
     const rendered = renderHits(query, hits); // FR-AGENT-TOOLHITS, FR-AGENT-TOOLEMPTY
-    return { content: rendered.content, details: rendered.hits };
+    // Wrap the rendered text in Pi's content-block array shape (AgentToolResult).
+    return { content: [{ type: "text", text: rendered.content }], details: rendered.hits };
   }
 
   async function statsCommand(): Promise<CommandResult> {
@@ -219,5 +230,8 @@ export function createRagExtension(options: RagExtensionOptions = {}): RagExtens
 
 /** Default export: the Pi extension factory (FR-PI-REGISTER). */
 export default function ragExtension(pi: PiExtensionApi): void {
+  // Pi does not read ./.env or ~/.env itself, so load them here (like the CLI)
+  // to make secrets such as OPENAI_API_KEY available to network embedders.
+  loadDotenv();
   createRagExtension({ config: loadConfigFromFile() }).register(pi);
 }
