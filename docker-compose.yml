@@ -1,0 +1,30 @@
+# Local pgvector provisioning for the optional persistent vector store
+# (NFR-DEPLOY-COMPOSE). The in-memory backend remains the default; this service
+# is only needed when `vectorStoreBackend` is set to "pgvector".
+#
+#   docker compose up -d          # start the database
+#   docker compose config -q      # validate this file
+#   docker compose down -v        # stop and remove the volume
+#
+# The connection string for rag.config.json / RAG_PG_CONNECTION_STRING is:
+#   postgres://rag:rag@localhost:5433/rag
+services:
+  pgvector:
+    image: pgvector/pgvector:pg16
+    container_name: rag-pgvector
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag
+    ports:
+      # Host 5433 avoids clashing with a local Postgres on 5432.
+      - "5433:5432"
+    volumes:
+      - rag-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+volumes:
+  rag-pgdata:

@@ -4,5 +4,7 @@
   "chunkOverlap": 100,
   "topK": 3,
   "minScore": 0.0,
-  "embedderName": "deterministic"
+  "embedderName": "deterministic",
+  "vectorStoreBackend": "pgvector",
+  "pgConnectionString": "postgres://rag:rag@localhost:5433/rag"
 }
