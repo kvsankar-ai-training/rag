@@ -195,21 +195,29 @@ by the core, so the default path stays fully offline and dependency-light.
 
 ### COMP-EXTENSION
 - Layer: LAYER-SHELL. Source: `src/extension.ts`.
-- Responsibility: Wire the extension into the Pi host: build the index on start,
-  register the RAG search tool through IFACE-PIHOST, validate tool input, run a
-  retrieval, and return structured hits. It performs no automatic per-turn
-  context injection.
+- Responsibility: Wire the extension into the Pi host: load `.env` via
+  COMP-LOADENV at the Pi entry point (the Pi host does not read `.env` itself, so
+  network embedders such as COMP-OPENAI would otherwise lack `OPENAI_API_KEY`),
+  build the index on start, register the RAG search tool through IFACE-PIHOST,
+  validate tool input, run a retrieval, and return structured hits as Pi content
+  blocks (see AgentToolResult). It performs no automatic per-turn context
+  injection.
 - Requirements: FR-PI-REGISTER, FR-PI-BUILDONSTART, FR-AGENT-REGISTERTOOL,
   FR-AGENT-TOOLQUERY, FR-AGENT-TOOLVALIDATE, FR-AGENT-TOOLHITS,
-  FR-AGENT-TOOLEMPTY, FR-AGENT-NOAUTOINJECT.
-- Depends on: IFACE-PIHOST, IFACE-PIPELINE, IFACE-STOREFACTORY, COMP-FORMAT.
+  FR-AGENT-TOOLEMPTY, FR-AGENT-NOAUTOINJECT, FR-EMBED-VECTORIZE.
+- Depends on: IFACE-PIHOST, IFACE-PIPELINE, IFACE-STOREFACTORY, COMP-FORMAT,
+  COMP-LOADENV.
 
 ### COMP-CLI
 - Layer: LAYER-SHELL. Source: `src/cli.ts`.
 - Responsibility: Provide `index`, `query`, `convert-pdf`, and `stats` commands
-  for standalone use outside Pi.
+  for standalone use outside Pi. `index` and `query` accept an optional
+  `--corpus <dir>` flag that overrides `corpusPath` from `rag.config.json` for
+  that run only, leaving the config file untouched. Also loads `.env` via
+  COMP-LOADENV.
 - Requirements: FR-INDEX-BUILDONEPASS, FR-INSPECT-STATS, FR-PDF-WRITEMD.
-- Depends on: IFACE-PIPELINE, IFACE-STOREFACTORY, IFACE-PDFCONVERT, COMP-FORMAT.
+- Depends on: IFACE-PIPELINE, IFACE-STOREFACTORY, IFACE-PDFCONVERT, COMP-FORMAT,
+  COMP-LOADENV.
 
 ### COMP-ASK
 - Layer: LAYER-SHELL. Source: `src/ask.ts`.
@@ -291,8 +299,10 @@ by the core, so the default path stays fully offline and dependency-light.
   and throws an `Error` to signal a tool error. The host also exposes
   `registerCommand(...)` and `on("start", ...)`. The extension models this
   structurally rather than importing the SDK at runtime, preserving the offline
-  default (DEC-PIAPI). The prior `before_agent_start` injection hook is removed
-  (DEC-AGENTTOOL).
+  default (DEC-PIAPI). Because this local mirror re-declares a vendor contract, it
+  is subject to drift and MUST be kept honest by a type-conformance check and a
+  real-host smoke test (RISK-PIDRIFT). The prior `before_agent_start` injection
+  hook is removed (DEC-AGENTTOOL).
 - Consumers: COMP-EXTENSION (as the boundary it programs against).
 
 ## Core vs. Shell / Equivalent Separation
@@ -341,9 +351,12 @@ concrete store via COMP-STOREFACTORY and inject it into COMP-PIPELINE.
    and rejects malformed input with an error (FR-AGENT-TOOLVALIDATE).
 3. The extension runs `IFACE-PIPELINE.query`, gets ranked hits, and formats them
    with COMP-FORMAT.
-4. It returns an `AgentToolResult` whose `content` holds the formatted hit text
-   the model reads, and whose `details` carries the raw structured hits (source
-   id, score, text) for the TUI (FR-AGENT-TOOLHITS).
+4. It returns an `AgentToolResult` whose `content` is an **array of Pi content
+   blocks** — `[{ type: "text", text }]` — holding the formatted hit text the
+   model reads (Pi's host renders results by calling `content.filter(...)`, so a
+   bare string is a contract violation that crashes the host), and whose
+   `details` carries the raw structured hits (source id, score, text) for the TUI
+   (FR-AGENT-TOOLHITS).
 5. When no chunk clears min-score, the tool returns an explicit empty-result
    message rather than fabricating context (FR-AGENT-TOOLEMPTY). No automatic
    per-turn injection ever occurs (FR-AGENT-NOAUTOINJECT).
@@ -382,8 +395,12 @@ concrete store via COMP-STOREFACTORY and inject it into COMP-PIPELINE.
 - **Hit** — `{ source, score, text }`, where `score` is cosine similarity in
   `[-1, 1]`, ordered descending and filtered by min-score.
 - **AgentToolResult** — `{ content: [{ type: "text", text }], details: { hits:
-  Hit[] } }`. The LLM sees only `content`; `details` feeds the TUI. Throwing
-  inside `execute` signals a tool error.
+  Hit[] } }`. `content` MUST be an array of Pi content blocks, not a bare string:
+  the Pi host renders tool results via `content.filter(...)`, so a string throws
+  `content.filter is not a function` and crashes the host. The LLM sees only
+  `content`; `details` feeds the TUI. Throwing inside `execute` signals a tool
+  error. This shape mirrors the SDK's `AgentToolResult`; see RISK-PIDRIFT for the
+  drift control that keeps the local mirror honest.
 - **Cache entry** — key = `hash(embedderName + "\n" + chunkText)`, value =
   `number[]` (FR-CACHE-CONTENTKEY).
 - **pgvector schema** — table `rag_chunks(id text primary key, source text,
@@ -530,13 +547,24 @@ ids live in a leading in-block comment.
 - **TEST-PGVECTOR-PARITY** — Integration. Verifies COMP-PGVECTORSTORE returns the
   same ranked hits as COMP-STORE for identical inputs. Covers NFR-STORE-PARITY.
 - **TEST-EXTENSION-TOOL** — Verifies COMP-EXTENSION registers the tool, validates
-  query input, returns structured hits in content plus details, returns an
-  explicit empty result below min-score, and never auto-injects. Covers
-  FR-PI-REGISTER, FR-PI-BUILDONSTART, FR-AGENT-REGISTERTOOL, FR-AGENT-TOOLQUERY,
-  FR-AGENT-TOOLVALIDATE, FR-AGENT-TOOLHITS, FR-AGENT-TOOLEMPTY,
-  FR-AGENT-NOAUTOINJECT.
+  query input, returns structured hits whose `content` is a Pi content-block
+  array (`[{ type: "text", text }]`, guarding against the string-vs-array
+  regression) plus `details`, returns an explicit empty result below min-score,
+  and never auto-injects. Covers FR-PI-REGISTER, FR-PI-BUILDONSTART,
+  FR-AGENT-REGISTERTOOL, FR-AGENT-TOOLQUERY, FR-AGENT-TOOLVALIDATE,
+  FR-AGENT-TOOLHITS, FR-AGENT-TOOLEMPTY, FR-AGENT-NOAUTOINJECT.
+- **TEST-PIHOST-CONFORMANCE** — Type-only. Asserts the local `ToolDefinition` /
+  `AgentToolResult` mirrors are assignable to the Pi SDK's real types, so shape
+  drift fails the type-check without a runtime SDK dependency. Drift control for
+  RISK-PIDRIFT (DEC-PIAPI).
+- **TEST-EXTENSION-PISMOKE** — Manual/smoke. Loads `src/extension.ts` into a real
+  `pi -p -e` process, invokes `rag_search`, and asserts it renders without
+  crashing and resolves `OPENAI_API_KEY` from `~/.env`. Drift control for
+  RISK-PIDRIFT that the FakePiHost double cannot provide.
 - **TEST-CLI-COMMANDS** — Manual/smoke. Exercises COMP-CLI `index`, `query`,
-  `stats`, and `convert-pdf`. Covers FR-INSPECT-STATS, FR-PDF-WRITEMD.
+  `stats`, `convert-pdf`, and the `--corpus <dir>` override (a run against an
+  overridden corpus reports that corpus, config file untouched). Covers
+  FR-INSPECT-STATS, FR-PDF-WRITEMD.
 - **TEST-ASK-SMOKE** — Manual/smoke. Runs COMP-ASK end to end on the sample
   corpus. Covers FR-INDEX-BUILDONEPASS, FR-RETR-COSINESCORE.
 - **TEST-DEPLOY-COMPOSE** — Manual. Verifies the docker-compose service brings up
@@ -553,9 +581,26 @@ recall is limited. Mitigation: offer the OpenAI embedder for realistic runs;
 document the trade-off. Refs RISK-EMBEDQUAL, FR-EMBED-SELECTBYNAME.
 
 ### RISK-PIDRIFT
-The Pi tool API may evolve, breaking `registerTool` usage. Mitigation: model the
-host API structurally (DEC-PIAPI), keep the surface small, and pin the tested
-version in docs. Verified by TEST-EXTENSION-TOOL.
+The extension programs against a **hand-authored structural mirror** of the Pi
+host API (DEC-PIAPI) instead of importing the vendor SDK types, so the local
+`IFACE-PIHOST` / `AgentToolResult` declarations can silently drift from the real
+contract. This risk materialised: the tool returned `content` as a string while
+the host requires an array of content blocks, and the extension omitted the
+`.env` load the host does not perform itself; both defects shipped with all unit
+gates green because every test ran against a self-authored `FakePiHost` double
+that was never reconciled with reality. Mitigation (drift control):
+1. **Type-conformance check** — a type-only test asserts the local
+   `ToolDefinition` / `AgentToolResult` are assignable to the SDK's real types,
+   catching shape drift (e.g. `content: string` vs content-block array) at
+   compile time without adding a runtime dependency (preserves DEC-PIAPI).
+2. **Real-host smoke test** — load `src/extension.ts` into an actual `pi -p -e`
+   process, invoke `rag_search`, and assert it renders without crashing and that
+   the env-dependent embedder path works; this exercises the boundary the fake
+   cannot (TEST-EXTENSION-PISMOKE).
+3. Keep the mirrored surface small and pin the tested SDK version in docs.
+Do not treat passing unit tests against `FakePiHost` as verification of the Pi
+contract. Verified by TEST-EXTENSION-TOOL (content-block shape + env load),
+TEST-PIHOST-CONFORMANCE, and TEST-EXTENSION-PISMOKE.
 
 ### RISK-TOOLADOPTION
 Because retrieval is no longer auto-injected, the agent might not call the search

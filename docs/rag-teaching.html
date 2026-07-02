@@ -346,7 +346,7 @@ sequenceDiagram
   Pipe-->>Ext: hits[]
   Ext->>Fmt: format(hits)
   Fmt-->>Ext: structured hit block (source, score, text)
-  Ext-->>Pi: tool result (hits or "no matches")
+  Ext-->>Pi: tool result: content [{type:text}], details hits[]
   Pi->>Pi: generate answer grounded in the returned hits
   Pi-->>User: grounded answer
       </pre>
@@ -355,6 +355,15 @@ sequenceDiagram
       The <strong>zero-magnitude guard</strong> (branch on the left) is a real edge case this app handles: a query with no
       tokenizable terms embeds to the zero vector, which would otherwise score 0 against every chunk and return arbitrary
       results. The store returns <code>[]</code> instead. See <code>FR-RETR-ZEROVECTOR</code> / <code>AT-RETR-ZEROVECTOR</code>.
+    </div>
+    <div class="note">
+      The tool result's <code>content</code> is an <strong>array of Pi content blocks</strong>
+      (<code>[{ type: "text", text }]</code>), not a bare string: Pi renders results with
+      <code>content.filter(...)</code>, so a string crashes the host. Because <code>src/extension.ts</code> mirrors Pi's
+      SDK types locally (to stay offline), a type-conformance test and a real-<code>pi</code> smoke test keep the mirror
+      honest — see <code>RISK-PIDRIFT</code> and <code>docs/adr/ADR-PIAPI.md</code>. The extension also loads
+      <code>~/.env</code> on startup so the OpenAI embedder finds <code>OPENAI_API_KEY</code> under Pi, which does not read
+      <code>.env</code> itself.
     </div>
   </section>
 
@@ -390,12 +399,17 @@ npm run convert-pdf -- --out corpus whitepaper.pdf
 
 # 2. Build the index over the sample corpus
 npm run index
+npm run index -- --corpus ./news-corpus   # override corpusPath for this run only
 
 # 3. Inspect what retrieval returns for a query (no model call)
 npm run query -- "what is cosine similarity?"
+npm run query -- --corpus ./corpus "what is cosine similarity?"
 
 # 4. Full RAG: retrieve context and ask Pi to answer
 npm run ask -- "who won the Nottingham test?"
+
+# 4b. Or run it interactively inside Pi (agent calls rag_search on demand)
+pi -e src/extension.ts
 
 # 5. Run the acceptance tests (deterministic, offline)
 npm test

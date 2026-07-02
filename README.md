@@ -65,19 +65,24 @@ notice. Convert into `./corpus`, then run `npm run index` to include them.
 
 ```bash
 npm run index
+npm run index -- --corpus ./news-corpus   # override the corpus for this run
 ```
 
-Builds the index from `./corpus` and prints statistics (document count, chunk
-count, and the active configuration).
+Builds the index from `corpusPath` in `rag.config.json` (default `./corpus`) and
+prints statistics (document count, chunk count, and the active configuration).
+Pass `--corpus <dir>` to index a different folder for that run only — the config
+file is left untouched.
 
 ## Query the index without a model (CLI)
 
 ```bash
 npm run query -- "what is cosine similarity?"
+npm run query -- --corpus ./corpus "what is cosine similarity?"
 ```
 
 Prints the retrieved chunks and their similarity scores. No model is called —
-this is the teaching view of the retrieval step.
+this is the teaching view of the retrieval step. `--corpus <dir>` (given before
+the question) overrides the corpus for that run only.
 
 ## Ask end-to-end: retrieval + generation via Pi (CLI)
 
@@ -120,12 +125,13 @@ python tools/spec_check.py srs-rag.md
 
 ## Use it as a Pi extension
 
-1. Place this project's `src/extension.ts` (compiled or run via `tsx`) where Pi
-   loads extensions — for example `~/.pi/agent/extensions/` or `.pi/extensions/`
-   — or publish it as a Pi package. See the
+1. Load this project's `src/extension.ts` into Pi. The quickest way is
+   `pi -e src/extension.ts` (Pi runs the TypeScript directly); to register it
+   permanently use `pi install src/extension.ts`, or place it where Pi discovers
+   extensions (e.g. `~/.pi/agent/extensions/`). See the
    [Pi extensions docs](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/docs/extensions.md).
-2. Put your documents in `./corpus` (`.txt` and `.md` supported; convert PDFs
-   first with `npm run convert-pdf`).
+2. Put your documents in the folder named by `corpusPath` in `rag.config.json`
+   (`.txt` and `.md` supported; convert PDFs first with `npm run convert-pdf`).
 3. Start Pi. The extension builds the index on session start and registers:
    - a **`rag_search`** tool the agent invokes on demand with `{ query, topK? }`,
      returning structured hits (source, score, text) to ground its answer;
@@ -135,10 +141,22 @@ Unlike earlier versions, the extension no longer auto-injects context on every
 turn — retrieval happens only when the agent chooses to call `rag_search`, so
 the model controls when it needs the corpus.
 
+**Secrets under Pi.** Pi does not read `.env` files itself, so the extension
+calls the same loader the CLI uses on startup (`./.env` then `~/.env`, without
+overwriting real environment variables). This makes secrets such as
+`OPENAI_API_KEY` available to the OpenAI embedder when running inside Pi. Note
+that this key is for the *retrieval* embedder and is independent of how Pi
+authenticates its own answering model.
+
 Pi calls the default export with its `ExtensionAPI`. This project models the
-small slice of that API it uses with local interfaces (`PiExtensionApi` in
-`src/extension.ts`) so it stays dependency-free; for full type safety you can
-import `ExtensionAPI` from `@earendil-works/pi-coding-agent`.
+small slice of that API it uses with local interfaces (`PiExtensionApi`,
+`ToolDefinition`, `AgentToolResult` in `src/extension.ts`) so it stays
+dependency-free; for full type safety you can import `ExtensionAPI` from
+`@earendil-works/pi-coding-agent`. The `rag_search` result returns `content` as
+an **array of Pi content blocks** (`[{ type: "text", text }]`) — Pi renders
+results via `content.filter(...)`, so a bare string crashes the host. Because
+these local interfaces mirror the SDK, keep them in sync (see `docs/adr/
+ADR-PIAPI.md` "Drift control").
 
 ## Optional: a persistent pgvector backend
 
