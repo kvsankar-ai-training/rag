@@ -33,10 +33,24 @@ export async function createStore(config: RagConfig, meta: StoreMeta): Promise<V
   }
 
   if (backend === "pgvector") {
-    throw new StoreBackendError(
-      'pgvector vector store backend is not yet connected; set "vectorStoreBackend" to ' +
-        '"memory" until the pgvector store is available',
-    );
+    const connectionString = config.pgConnectionString;
+    if (!connectionString || connectionString.trim() === "") {
+      throw new StoreBackendError(
+        'pgvector backend requires a non-empty "pgConnectionString"',
+      );
+    }
+    // Load the pgvector store lazily so the default in-memory path never pulls
+    // in the `pg` driver (keeps the offline default clean, DEC-STOREINJECT).
+    const { PgVectorStore } = await import("./pgVectorStore.js");
+    const store = new PgVectorStore(connectionString);
+    try {
+      await store.init(meta);
+    } catch (error) {
+      await store.close().catch(() => undefined);
+      const message = error instanceof Error ? error.message : String(error);
+      throw new StoreBackendError(`pgvector backend could not be initialized: ${message}`);
+    }
+    return store;
   }
 
   throw new StoreBackendError(`unknown vector store backend: ${backend}`);

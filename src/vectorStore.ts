@@ -115,7 +115,10 @@ export class InMemoryVectorStore implements VectorStore {
       });
     }
 
-    hits.sort((a, b) => (b.score - a.score) || a.id.localeCompare(b.id));
+    // Ties break by chunk id for determinism. Compare by Unicode code point
+    // (not localeCompare) so the ordering is stable across locales and matches
+    // the pgvector store's `id COLLATE "C"` tie-break exactly (NFR-STORE-PARITY).
+    hits.sort((a, b) => (b.score - a.score) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return hits.slice(0, topK); // FR-RETR-TOPK
   }
 }

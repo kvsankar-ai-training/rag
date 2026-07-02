@@ -265,7 +265,7 @@ describe("Configuration and non-functional requirements", () => {
     // the OpenAI embedder (G-OPENAI, non-default provider) and the PDF converter
     // (COMP-PDF, which uses the pure-JS offline `unpdf` library and is guarded at
     // runtime by AT-PDF-OFFLINE).
-    const optInProviders = new Set(["openaiEmbedder.ts", "pdfConvert.ts"]);
+    const optInProviders = new Set(["openaiEmbedder.ts", "pdfConvert.ts", "pgVectorStore.ts"]);
     for (const file of files) {
       if (optInProviders.has(file.name)) continue;
       const imports = [...file.text.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
